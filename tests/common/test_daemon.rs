@@ -30,18 +30,32 @@ pub struct TestDaemon {
 impl TestDaemon {
     pub async fn new() -> Self {
         let config_dir = super::tempdir();
-        Self::build(config_dir, false, PipeWireController::new(), "0.41.0").await
+        Self::build(config_dir, false, PipeWireController::new(), "0.41.0", None).await
+    }
+
+    /// Build a daemon around `fake_subsonic`, whose mocks are mounted before
+    /// the daemon's start-up requests reach it.
+    pub async fn new_with_fake_subsonic(fake_subsonic: FakeSubsonic) -> Self {
+        let config_dir = super::tempdir();
+        Self::build(
+            config_dir,
+            false,
+            PipeWireController::new(),
+            "0.41.0",
+            Some(fake_subsonic),
+        )
+        .await
     }
 
     pub async fn new_with_config_dir(config_dir: TempDir) -> Self {
-        Self::build(config_dir, true, PipeWireController::new(), "0.41.0").await
+        Self::build(config_dir, true, PipeWireController::new(), "0.41.0", None).await
     }
 
     /// Build a daemon whose fake mpv reports `version`, for the mpv < 0.38
     /// loadfile-compatibility path (GitHub issue #30).
     pub async fn new_with_mpv_version(version: &str) -> Self {
         let config_dir = super::tempdir();
-        Self::build(config_dir, false, PipeWireController::new(), version).await
+        Self::build(config_dir, false, PipeWireController::new(), version, None).await
     }
 
     /// Build a daemon whose `PipeWire` controller records every
@@ -51,7 +65,7 @@ impl TestDaemon {
         let recorder = RecordingPwRunner::new();
         let pipewire = PipeWireController::with_runner(Arc::new(recorder.clone()));
         let config_dir = super::tempdir();
-        let td = Self::build(config_dir, false, pipewire, "0.41.0").await;
+        let td = Self::build(config_dir, false, pipewire, "0.41.0", None).await;
         (td, recorder)
     }
 
@@ -60,6 +74,7 @@ impl TestDaemon {
         restore_queue: bool,
         pipewire: PipeWireController,
         mpv_version: &str,
+        fake_subsonic: Option<FakeSubsonic>,
     ) -> Self {
         std::env::set_var("FERROSONIC_CONFIG_DIR", config_dir.path());
         // Keep credential saves off the real OS keychain. Hermetic under
@@ -69,7 +84,10 @@ impl TestDaemon {
         ));
 
         let fake_mpv = FakeMpv::start_with_version(mpv_version).await;
-        let fake_subsonic = FakeSubsonic::start().await;
+        let fake_subsonic = match fake_subsonic {
+            Some(f) => f,
+            None => FakeSubsonic::start().await,
+        };
 
         let mut config = Config::new();
         config.base_url = fake_subsonic.url();

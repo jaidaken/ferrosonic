@@ -103,6 +103,50 @@ async fn classic_submits_after_threshold() {
 
 #[tokio::test]
 #[serial]
+async fn a_failed_start_up_check_is_retried_and_selects_the_modern_path() {
+    let fake = common::FakeSubsonic::start().await;
+    fake.expect_error_once(
+        "getOpenSubsonicExtensions",
+        40,
+        "Wrong username or password",
+    )
+    .await;
+    fake.expect_open_subsonic_extensions(&["playbackReport"])
+        .await;
+    fake.expect_report_playback().await;
+    let td = TestDaemon::new_with_fake_subsonic(fake).await;
+
+    let mut asked = 0;
+    for _ in 0..400 {
+        asked = td
+            .fake_subsonic
+            .request_count("getOpenSubsonicExtensions")
+            .await;
+        if asked >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        asked >= 2,
+        "the check runs again after the login error; asked {asked}"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await; // let the answer be stored
+
+    set_now_playing(&td, "s1", PlaybackState::Playing, 0.0, 300.0).await;
+    td.core.scrobble_tick().await;
+    assert!(
+        wait_for(&td, "/rest/reportPlayback").await,
+        "the retried check found playbackReport"
+    );
+    assert!(
+        query(&td, "/rest/scrobble").await.is_empty(),
+        "no classic scrobble"
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn modern_reports_playing_on_start() {
     let td = TestDaemon::new().await;
     settle_capability(&td).await;

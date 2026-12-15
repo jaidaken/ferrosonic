@@ -363,6 +363,34 @@ impl FakeSubsonic {
             .await;
     }
 
+    /// Like `expect_error`, but answers only the first request; later ones fall to the other mocks.
+    pub async fn expect_error_once(&self, endpoint: &str, code: i32, message: &str) {
+        Mock::given(method("GET"))
+            .and(path(format!("/rest/{}", endpoint)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "subsonic-response": {
+                    "status": "failed",
+                    "version": "1.16.1",
+                    "error": { "code": code, "message": message }
+                }
+            })))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Answers only the first request with HTTP `status` and an HTML body (a proxy error page).
+    pub async fn expect_status_once(&self, endpoint: &str, status: u16) {
+        Mock::given(method("GET"))
+            .and(path(format!("/rest/{}", endpoint)))
+            .respond_with(ResponseTemplate::new(status).set_body_string("<html>Bad Gateway</html>"))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+    }
+
     /// A non-ok response that carries no `error` object, to exercise the
     /// fall-through path in the hand-rolled get_* handlers.
     pub async fn expect_failed_without_error(&self, endpoint: &str) {

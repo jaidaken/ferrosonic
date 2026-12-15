@@ -149,16 +149,10 @@ impl SubsonicClient {
         artist: &str,
         title: &str,
     ) -> Result<Option<Lyrics>, SubsonicError> {
+        // An error leaves the cell empty, so the next call asks again.
         let structured = *self
             .lyrics_supported
-            .get_or_try_init(|| async {
-                match self.get_open_subsonic_extensions().await {
-                    Ok(names) => Ok(names.iter().any(|n| n == "songLyrics")),
-                    // The server answered but lacks the call: a plain Subsonic server.
-                    Err(SubsonicError::Api { .. } | SubsonicError::Parse(_)) => Ok(false),
-                    Err(e) => Err(e),
-                }
-            })
+            .get_or_try_init(|| self.has_extension("songLyrics"))
             .await?;
         if structured {
             let data: LyricsListData = self
@@ -299,6 +293,25 @@ impl SubsonicClient {
         Ok(data.extensions.into_iter().map(|e| e.name).collect())
     }
 
+    /// Whether the server advertises the `OpenSubsonic` extension `name`. A server that
+    /// answers without the call (generic error, version, not found, or no Subsonic JSON)
+    /// is a plain Subsonic server and has none.
+    ///
+    /// # Errors
+    /// Login, transport, server (5xx) and other errors: the answer is unknown.
+    pub async fn has_extension(&self, name: &str) -> Result<bool, SubsonicError> {
+        match self.get_open_subsonic_extensions().await {
+            Ok(names) => Ok(names.iter().any(|n| n == name)),
+            Err(
+                SubsonicError::Api {
+                    code: 0 | 30 | 70, ..
+                }
+                | SubsonicError::Parse(_),
+            ) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Classic Subsonic scrobble. `submission=false` is now-playing only;
     /// `submission=true` records a played track. `time_ms` backdates the play.
     ///
@@ -350,6 +363,10 @@ impl SubsonicClient {
         );
 
         let response = self.http.get(url).send().await?;
+        if response.status().is_server_error() {
+            // A proxy's error page is not a Subsonic answer: report the transport fault, not Parse.
+            response.error_for_status_ref()?;
+        }
         let text = response.text().await?;
 
         let parsed: SubsonicResponse<T> = serde_json::from_str(&text)

@@ -238,6 +238,86 @@ async fn a_server_without_the_extension_call_falls_back_to_legacy() -> R {
 
 #[tokio::test]
 #[serial]
+async fn a_failed_login_on_the_probe_does_not_turn_the_extension_off() -> R {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_error_once(
+        "getOpenSubsonicExtensions",
+        40,
+        "Wrong username or password",
+    )
+    .await;
+    fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+    fake.expect_lyrics_by_song_id(json!([
+        {"lang": "eng", "synced": false, "line": [{"value": "structured"}]}
+    ]))
+    .await;
+    fake.expect_legacy_lyrics("legacy").await;
+    let c = client(&fake).await?;
+    assert!(
+        c.get_lyrics("s1", "A", "T").await.is_err(),
+        "the login error reaches the caller"
+    );
+    let got = c
+        .get_lyrics("s1", "A", "T")
+        .await?
+        .ok_or("lyrics returned")?;
+    assert_eq!(
+        got.line[0].value, "structured",
+        "the probe ran again and found songLyrics"
+    );
+    assert_eq!(fake.request_count("getLyrics").await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_proxy_error_page_on_the_probe_does_not_turn_the_extension_off() -> R {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_status_once("getOpenSubsonicExtensions", 502)
+        .await;
+    fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+    fake.expect_lyrics_by_song_id(json!([
+        {"lang": "eng", "synced": false, "line": [{"value": "structured"}]}
+    ]))
+    .await;
+    fake.expect_legacy_lyrics("legacy").await;
+    let c = client(&fake).await?;
+    assert!(
+        c.get_lyrics("s1", "A", "T").await.is_err(),
+        "the 502 reaches the caller"
+    );
+    let got = c
+        .get_lyrics("s1", "A", "T")
+        .await?
+        .ok_or("lyrics returned")?;
+    assert_eq!(got.line[0].value, "structured");
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn an_unknown_method_answer_means_no_extension() -> R {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_error("getOpenSubsonicExtensions", 0, "Unknown method")
+        .await;
+    fake.expect_legacy_lyrics("only text").await;
+    let c = client(&fake).await?;
+    let got = c
+        .get_lyrics("s1", "A", "T")
+        .await?
+        .ok_or("legacy lyrics returned")?;
+    assert_eq!(got.line[0].value, "only text");
+    c.get_lyrics("s2", "A", "T").await?;
+    assert_eq!(
+        fake.request_count("getOpenSubsonicExtensions").await,
+        1,
+        "the answer is kept"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
 async fn the_extension_probe_runs_once_per_client() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_open_subsonic_extensions(&["songLyrics"]).await;

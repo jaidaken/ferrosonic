@@ -45,6 +45,10 @@ fn classic_reached(position: f64, duration: f64) -> bool {
     position >= threshold
 }
 
+/// Backoff for the `playbackReport` check when the server gives no answer.
+const CAPABILITY_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+const CAPABILITY_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(300);
+
 // f64->u64 `as` saturates (Rust >=1.45); position is non-negative and bounded.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn position_ms(position: f64) -> u64 {
@@ -54,6 +58,8 @@ fn position_ms(position: f64) -> u64 {
 impl DaemonCore {
     /// Query the server's `OpenSubsonic` extensions and record whether
     /// `playbackReport` is available; selects the modern vs classic path.
+    /// An unknown answer (server unreachable, login refused) keeps the classic
+    /// path and asks again with backoff until a server change or shutdown.
     pub(super) fn spawn_refresh_scrobble_capability(self: &Arc<Self>) {
         if self.shutdown.load(Ordering::Acquire) {
             return;
@@ -63,16 +69,33 @@ impl DaemonCore {
             if core.shutdown.load(Ordering::Acquire) {
                 return;
             }
-            let Some(client) = core.subsonic.read().await.clone() else {
-                return;
-            };
-            let supported = client
-                .get_open_subsonic_extensions()
-                .await
-                .is_ok_and(|exts| exts.iter().any(|e| e == "playbackReport"));
-            core.playback_report_supported
-                .store(supported, Ordering::Release);
-            debug!("playbackReport extension supported: {supported}");
+            let generation = core.config_gen.load(Ordering::Acquire);
+            let mut delay = CAPABILITY_RETRY_FIRST;
+            loop {
+                let Some(client) = core.subsonic.read().await.clone() else {
+                    return;
+                };
+                let answer = client.has_extension("playbackReport").await;
+                if core.shutdown.load(Ordering::Acquire)
+                    || core.config_gen.load(Ordering::Acquire) != generation
+                {
+                    return; // the answer is for a server no longer in use
+                }
+                match answer {
+                    Ok(supported) => {
+                        core.playback_report_supported
+                            .store(supported, Ordering::Release);
+                        debug!("playbackReport extension supported: {supported}");
+                        return;
+                    }
+                    Err(e) => debug!("playbackReport check failed ({e}); retry in {delay:?}"),
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(delay) => {}
+                    () = core.shutdown_signal() => return,
+                }
+                delay = (delay * 2).min(CAPABILITY_RETRY_MAX);
+            }
         });
     }
 
