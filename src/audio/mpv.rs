@@ -17,6 +17,7 @@ use tokio::time::{sleep, timeout};
 use tracing::{debug, info, trace, warn};
 
 use crate::config::paths::mpv_socket_path;
+use crate::config::{clamp_replay_gain_preamp, ReplayGainMode};
 use crate::error::AudioError;
 use crate::proc_util::set_die_with_parent;
 
@@ -86,6 +87,8 @@ pub struct MpvController {
     /// `(major, minor)` from `mpv-version`, probed on connect. `None` until
     /// probed or if the probe fails; gates the 0.38+ 5-arg loadfile form.
     mpv_version: Option<(u16, u16)>,
+    /// Replay gain mode and preamp (dB) given to mpv at launch and on change.
+    replay_gain: (ReplayGainMode, i8),
 }
 
 /// Parse `(major, minor)` from an mpv version string such as `mpv 0.41.0`.
@@ -128,6 +131,7 @@ impl MpvController {
             reader_handle: None,
             event_tx,
             mpv_version: None,
+            replay_gain: (ReplayGainMode::Off, 0),
         }
     }
 
@@ -218,6 +222,7 @@ impl MpvController {
             .arg("--cache-pause-initial=no")
             // And don't pause on cache underrun later either.
             .arg("--cache-pause=no")
+            .args(self.replay_gain_args())
             .arg(format!("--input-ipc-server={}", self.socket_path.display()))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -245,6 +250,56 @@ impl MpvController {
 
         self.connect().await?;
         info!("MPV started successfully");
+        Ok(())
+    }
+
+    /// mpv launch flags for the stored replay gain setting. Clipping stays
+    /// prevented (`replaygain-clip=no`): mpv lowers the gain so the tagged
+    /// peak stays at or below full scale.
+    fn replay_gain_args(&self) -> [String; 3] {
+        let (mode, preamp) = self.replay_gain;
+        [
+            format!("--replaygain={}", mode.mpv_value()),
+            format!("--replaygain-preamp={}", clamp_replay_gain_preamp(preamp)),
+            "--replaygain-clip=no".to_string(),
+        ]
+    }
+
+    /// Store the replay gain setting for the next mpv launch and, when mpv is
+    /// connected, apply it to the running process at once. mpv re-reads the
+    /// options for the playing track, so no restart or reload is needed.
+    ///
+    /// # Errors
+    /// Returns an `AudioError` if the mpv IPC command fails.
+    pub async fn set_replay_gain(
+        &mut self,
+        mode: ReplayGainMode,
+        preamp_db: i8,
+    ) -> Result<(), AudioError> {
+        let preamp = clamp_replay_gain_preamp(preamp_db);
+        self.replay_gain = (mode, preamp);
+        if self.writer.is_none() {
+            return Ok(());
+        }
+        debug!("Setting ReplayGain to {} {} dB", mode.label(), preamp);
+        self.send_command(vec![
+            json!("set_property"),
+            json!("replaygain"),
+            json!(mode.mpv_value()),
+        ])
+        .await?;
+        self.send_command(vec![
+            json!("set_property"),
+            json!("replaygain-preamp"),
+            json!(f64::from(preamp)),
+        ])
+        .await?;
+        self.send_command(vec![
+            json!("set_property"),
+            json!("replaygain-clip"),
+            json!(false),
+        ])
+        .await?;
         Ok(())
     }
 
@@ -892,6 +947,39 @@ mod version_tests {
         assert_eq!(parse_mpv_version(""), None);
         assert_eq!(parse_mpv_version("mpv"), None);
         assert_eq!(parse_mpv_version("v0"), None);
+    }
+
+    #[test]
+    fn replay_gain_args_follow_the_stored_setting() {
+        let mut c = MpvController::with_socket_path(std::path::PathBuf::from("/tmp/x.sock"));
+        assert_eq!(
+            c.replay_gain_args(),
+            [
+                "--replaygain=no",
+                "--replaygain-preamp=0",
+                "--replaygain-clip=no"
+            ]
+        );
+        c.replay_gain = (ReplayGainMode::Album, -4);
+        assert_eq!(
+            c.replay_gain_args(),
+            [
+                "--replaygain=album",
+                "--replaygain-preamp=-4",
+                "--replaygain-clip=no"
+            ]
+        );
+        c.replay_gain = (ReplayGainMode::Track, 100);
+        assert_eq!(c.replay_gain_args()[1], "--replaygain-preamp=15");
+    }
+
+    #[tokio::test]
+    async fn set_replay_gain_while_stopped_only_stores_the_clamped_value() -> Result<(), AudioError>
+    {
+        let mut c = MpvController::with_socket_path(std::path::PathBuf::from("/tmp/x.sock"));
+        c.set_replay_gain(ReplayGainMode::Track, -99).await?;
+        assert_eq!(c.replay_gain, (ReplayGainMode::Track, -15));
+        Ok(())
     }
 
     #[test]

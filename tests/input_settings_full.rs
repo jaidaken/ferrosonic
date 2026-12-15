@@ -65,7 +65,7 @@ async fn down_stops_at_max_field() {
             .await
             .settings_state
             .selected_field,
-        10
+        12
     );
 }
 
@@ -285,11 +285,11 @@ async fn auto_continue_field_six_toggles() {
 
 #[tokio::test]
 #[serial]
-async fn daemon_enabled_field_nine_toggles() {
+async fn daemon_enabled_field_eleven_toggles() {
     let mut fx = build_app().await;
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.selected_field = 9;
+        cs.settings_state.selected_field = 11;
         cs.settings_state.daemon_enabled = false;
     }
     fx.app.handle_key(key(KeyCode::Right)).await.unwrap();
@@ -305,11 +305,11 @@ async fn daemon_enabled_field_nine_toggles() {
 
 #[tokio::test]
 #[serial]
-async fn queue_filter_field_eight_toggles() {
+async fn queue_filter_field_ten_toggles() {
     let mut fx = build_app().await;
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.selected_field = 8;
+        cs.settings_state.selected_field = 10;
         assert!(cs.settings_state.queue_filter);
     }
     fx.app.handle_key(key(KeyCode::Right)).await.unwrap();
@@ -320,11 +320,11 @@ async fn queue_filter_field_eight_toggles() {
 
 #[tokio::test]
 #[serial]
-async fn notifications_field_ten_toggles() {
+async fn notifications_field_twelve_toggles() {
     let mut fx = build_app().await;
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.selected_field = 10;
+        cs.settings_state.selected_field = 12;
         cs.settings_state.notifications = true;
     }
     fx.app.handle_key(key(KeyCode::Right)).await.unwrap();

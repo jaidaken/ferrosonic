@@ -17,10 +17,10 @@ expression: frame
 │  Repeat            Off                                                       │
 │  Auto-continue     Off                                                       │
 │  Scrobble          On                                                        │
+│  ReplayGain        off                                                       │
+│  ReplayGain Preamp +0 dB                                                     │
 │  Queue Filter      On                                                        │
 │                                                                              │
-│System                                                                        │
-│  Daemon            On                                                        │
 │← → or Enter to change theme (auto-saves)                                     │
 └──────────────────────────────────────────────────────────────────────────────┘
                                                                                 

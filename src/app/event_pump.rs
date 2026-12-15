@@ -442,6 +442,8 @@ async fn apply_config_changed(
     cfg: crate::config::Config,
 ) {
     let repeat_mode = cfg.repeat_mode;
+    let replay_gain = cfg.replay_gain;
+    let replay_gain_preamp = crate::config::clamp_replay_gain_preamp(cfg.replay_gain_preamp);
     let cover_art_enabled = cfg.cover_art;
     let cover_art_size = cfg.cover_art_size;
     let auto_continue = cfg.auto_continue;
@@ -455,6 +457,8 @@ async fn apply_config_changed(
     {
         let mut cs = client_state.write().await;
         cs.settings_state.repeat_mode = repeat_mode;
+        cs.settings_state.replay_gain = replay_gain;
+        cs.settings_state.replay_gain_preamp = replay_gain_preamp;
         cs.settings_state.cover_art = cover_art_enabled;
         cs.settings_state.cover_art_size = cover_art_size;
         cs.settings_state.auto_continue = auto_continue;

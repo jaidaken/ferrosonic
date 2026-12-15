@@ -240,6 +240,9 @@ pub fn new_shared_client_state(config: &Config) -> SharedClientState {
     client.settings_state.daemon_enabled = config.daemon;
     client.settings_state.auto_continue = config.auto_continue;
     client.settings_state.repeat_mode = config.repeat_mode;
+    client.settings_state.replay_gain = config.replay_gain;
+    client.settings_state.replay_gain_preamp =
+        crate::config::clamp_replay_gain_preamp(config.replay_gain_preamp);
     client.settings_state.cover_art = config.cover_art;
     client.settings_state.cover_art_size = config.cover_art_size.clamp(8, 24);
     client.settings_state.scrobble = config.scrobble;

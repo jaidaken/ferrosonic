@@ -33,6 +33,8 @@ pub const KNOWN_CONFIG_KEYS: &[&str] = &[
     "Notifications",
     "RateSwitchDelayMs",
     "Volume",
+    "ReplayGain",
+    "ReplayGainPreamp",
     "MusicFolderId",
     "MusicFolderChosen",
     "QueueFilterEnabled",
@@ -148,6 +150,15 @@ pub struct Config {
     #[serde(rename = "Volume", default = "Config::default_volume")]
     pub volume: u8,
 
+    /// Loudness normalisation from the replay gain tags: `Off`, per `Track` or per `Album`.
+    #[serde(rename = "ReplayGain", default)]
+    pub replay_gain: ReplayGainMode,
+
+    /// Gain in dB added on top of the replay gain adjustment, within
+    /// [`REPLAY_GAIN_PREAMP_MIN`, `REPLAY_GAIN_PREAMP_MAX`].
+    #[serde(rename = "ReplayGainPreamp", default)]
+    pub replay_gain_preamp: i8,
+
     /// Library to browse and play from (`musicFolderId`); `None` = all.
     #[serde(rename = "MusicFolderId", default)]
     pub music_folder_id: Option<i64>,
@@ -211,6 +222,10 @@ struct ConfigOnDisk<'a> {
     rate_switch_delay_ms: u32,
     #[serde(rename = "Volume")]
     volume: u8,
+    #[serde(rename = "ReplayGain")]
+    replay_gain: ReplayGainMode,
+    #[serde(rename = "ReplayGainPreamp")]
+    replay_gain_preamp: i8,
     #[serde(rename = "MusicFolderId", skip_serializing_if = "Option::is_none")]
     music_folder_id: Option<i64>,
     #[serde(
@@ -263,10 +278,90 @@ impl Config {
             notifications: self.notifications,
             rate_switch_delay_ms: self.rate_switch_delay_ms,
             volume: self.volume,
+            replay_gain: self.replay_gain,
+            replay_gain_preamp: self.replay_gain_preamp,
             music_folder_id: self.music_folder_id,
             music_folder_chosen: self.music_folder_chosen,
             queue_filter_enabled: self.queue_filter_enabled,
             queue_filter: &self.queue_filter,
+        }
+    }
+}
+
+/// Lowest replay gain preamp in dB.
+pub const REPLAY_GAIN_PREAMP_MIN: i8 = -15;
+/// Highest replay gain preamp in dB.
+pub const REPLAY_GAIN_PREAMP_MAX: i8 = 15;
+
+/// Clamp a replay gain preamp to its supported range.
+#[must_use]
+pub fn clamp_replay_gain_preamp(db: i8) -> i8 {
+    db.clamp(REPLAY_GAIN_PREAMP_MIN, REPLAY_GAIN_PREAMP_MAX)
+}
+
+/// Which replay gain tag mpv applies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplayGainMode {
+    /// No loudness adjustment; bit-perfect output.
+    #[default]
+    Off,
+    /// Normalise each track on its own.
+    Track,
+    /// Keep the loudness relation between tracks of one album.
+    Album,
+}
+
+impl ReplayGainMode {
+    /// Lowercase label shown in the settings page.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Track => "track",
+            Self::Album => "album",
+        }
+    }
+
+    /// The value of mpv's `replaygain` option for this mode.
+    #[must_use]
+    pub const fn mpv_value(self) -> &'static str {
+        match self {
+            Self::Off => "no",
+            Self::Track => "track",
+            Self::Album => "album",
+        }
+    }
+
+    /// Step through `Off -> Track -> Album -> Off` for UI cycling.
+    ///
+    /// ```
+    /// use ferrosonic::config::ReplayGainMode;
+    /// assert_eq!(ReplayGainMode::Off.cycle(), ReplayGainMode::Track);
+    /// assert_eq!(ReplayGainMode::Track.cycle(), ReplayGainMode::Album);
+    /// assert_eq!(ReplayGainMode::Album.cycle(), ReplayGainMode::Off);
+    /// ```
+    #[must_use]
+    pub const fn cycle(self) -> Self {
+        match self {
+            Self::Off => Self::Track,
+            Self::Track => Self::Album,
+            Self::Album => Self::Off,
+        }
+    }
+
+    /// Step backwards through the same ring as [`cycle`](Self::cycle).
+    ///
+    /// ```
+    /// use ferrosonic::config::ReplayGainMode;
+    /// assert_eq!(ReplayGainMode::Off.cycle_back(), ReplayGainMode::Album);
+    /// assert_eq!(ReplayGainMode::Album.cycle_back(), ReplayGainMode::Track);
+    /// ```
+    #[must_use]
+    pub const fn cycle_back(self) -> Self {
+        match self {
+            Self::Off => Self::Album,
+            Self::Track => Self::Off,
+            Self::Album => Self::Track,
         }
     }
 }
@@ -397,6 +492,8 @@ impl Default for Config {
             notifications: Self::default_notifications(),
             rate_switch_delay_ms: Self::default_rate_switch_delay_ms(),
             volume: Self::default_volume(),
+            replay_gain: ReplayGainMode::Off,
+            replay_gain_preamp: 0,
             music_folder_id: None,
             music_folder_chosen: false,
             password_eval: None,
@@ -1056,6 +1153,43 @@ Password = "testpass"
         assert!(!c.cover_art);
         assert!(!c.auto_continue);
         assert_eq!(c.repeat_mode, RepeatMode::Off);
+    }
+
+    #[test]
+    fn replay_gain_defaults_off_and_round_trips_through_the_file(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let d = Config::default();
+        assert_eq!(d.replay_gain, ReplayGainMode::Off);
+        assert_eq!(d.replay_gain_preamp, 0);
+
+        let c = Config {
+            replay_gain: ReplayGainMode::Album,
+            replay_gain_preamp: -6,
+            ..Default::default()
+        };
+        let f = NamedTempFile::new()?;
+        c.save_to_file(f.path())?;
+        let written = std::fs::read_to_string(f.path())?;
+        assert!(written.contains("ReplayGain = \"Album\""), "{written}");
+        assert!(written.contains("ReplayGainPreamp = -6"), "{written}");
+        let back = Config::load_from_file(f.path())?;
+        assert_eq!(back.replay_gain, ReplayGainMode::Album);
+        assert_eq!(back.replay_gain_preamp, -6);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_gain_mode_maps_to_mpv_values() {
+        assert_eq!(ReplayGainMode::Off.mpv_value(), "no");
+        assert_eq!(ReplayGainMode::Track.mpv_value(), "track");
+        assert_eq!(ReplayGainMode::Album.mpv_value(), "album");
+    }
+
+    #[test]
+    fn replay_gain_preamp_clamps_to_the_supported_range() {
+        assert_eq!(clamp_replay_gain_preamp(100), 15);
+        assert_eq!(clamp_replay_gain_preamp(-100), -15);
+        assert_eq!(clamp_replay_gain_preamp(7), 7);
     }
 
     #[test]

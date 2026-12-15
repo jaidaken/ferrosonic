@@ -129,6 +129,8 @@ Scrobble = true
 Notifications = true
 QueueFilterEnabled = true
 QueueFilter = ["rating <= 1", "genre = Podcast"]
+ReplayGain = "Off"
+ReplayGainPreamp = 0
 ```
 
 | Field | Description |
@@ -151,6 +153,8 @@ QueueFilter = ["rating <= 1", "genre = Podcast"]
 | `Notifications` | Desktop track-change notifications with cover art, default `true` |
 | `QueueFilter` | List of exclusion rules, default none. See [Queue filter](#queue-filter) |
 | `QueueFilterEnabled` | Master switch for `QueueFilter` (Settings, Queue Filter), default `true`; the rules stay in the file when off |
+| `ReplayGain` | Loudness normalisation from the file's ReplayGain tags: `"Off"` (default, bit-perfect), `"Track"` or `"Album"`. Changes apply at once. Clipping stays prevented. |
+| `ReplayGainPreamp` | Extra gain in dB on top of ReplayGain (-15 to 15, default 0) |
 
 ### Queue filter
 

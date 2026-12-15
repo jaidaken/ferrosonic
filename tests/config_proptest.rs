@@ -1,6 +1,6 @@
 //! Random Config + RepeatMode values round-trip through TOML and JSON.
 
-use ferrosonic::config::{Config, RepeatMode};
+use ferrosonic::config::{Config, RepeatMode, ReplayGainMode};
 use proptest::prelude::*;
 
 fn arb_repeat_mode() -> impl Strategy<Value = RepeatMode> {
@@ -8,6 +8,14 @@ fn arb_repeat_mode() -> impl Strategy<Value = RepeatMode> {
         Just(RepeatMode::Off),
         Just(RepeatMode::One),
         Just(RepeatMode::All),
+    ]
+}
+
+fn arb_replay_gain_mode() -> impl Strategy<Value = ReplayGainMode> {
+    prop_oneof![
+        Just(ReplayGainMode::Off),
+        Just(ReplayGainMode::Track),
+        Just(ReplayGainMode::Album),
     ]
 }
 
@@ -29,6 +37,8 @@ fn arb_config() -> impl Strategy<Value = Config> {
             any::<bool>(),
             any::<u32>(),
             0u8..=100,
+            arb_replay_gain_mode(),
+            any::<i8>(),
             any::<Option<i64>>(),
             any::<bool>(),
             any::<bool>(),
@@ -53,6 +63,8 @@ fn arb_config() -> impl Strategy<Value = Config> {
                     notifications,
                     rate_switch_delay_ms,
                     volume,
+                    replay_gain,
+                    replay_gain_preamp,
                     music_folder_id,
                     music_folder_chosen,
                     queue_filter_enabled,
@@ -77,6 +89,8 @@ fn arb_config() -> impl Strategy<Value = Config> {
                 notifications,
                 rate_switch_delay_ms,
                 volume,
+                replay_gain,
+                replay_gain_preamp,
                 music_folder_id,
                 music_folder_chosen,
                 queue_filter_enabled,
@@ -109,6 +123,8 @@ fn config_round_trips_through_toml() {
             prop_assert_eq!(parsed.volume, c.volume);
             prop_assert_eq!(parsed.queue_filter_enabled, c.queue_filter_enabled);
             prop_assert_eq!(parsed.queue_filter, c.queue_filter);
+            prop_assert_eq!(parsed.replay_gain, c.replay_gain);
+            prop_assert_eq!(parsed.replay_gain_preamp, c.replay_gain_preamp);
             Ok(())
         })
         .unwrap();
@@ -135,6 +151,18 @@ fn repeat_mode_round_trips_through_json() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn replay_gain_cycle_is_a_three_cycle_and_cycle_back_inverts_it(
+) -> Result<(), proptest::test_runner::TestError<ReplayGainMode>> {
+    let mut runner = proptest::test_runner::TestRunner::default();
+    runner.run(&arb_replay_gain_mode(), |m| {
+        prop_assert_eq!(m.cycle().cycle().cycle(), m);
+        prop_assert_eq!(m.cycle().cycle_back(), m);
+        prop_assert_eq!(m.cycle_back().cycle(), m);
+        Ok(())
+    })
 }
 
 #[test]

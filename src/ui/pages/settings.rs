@@ -68,6 +68,8 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
     .to_string();
     let auto_val = if settings.auto_continue { "On" } else { "Off" }.to_string();
     let scrobble_val = if settings.scrobble { "On" } else { "Off" }.to_string();
+    let replay_gain_val = settings.replay_gain.label().to_string();
+    let replay_gain_preamp_val = format!("{:+} dB", settings.replay_gain_preamp);
     let daemon_val = if settings.daemon_enabled { "On" } else { "Off" }.to_string();
     let queue_filter_val = if settings.queue_filter { "On" } else { "Off" }.to_string();
     let notifications_val = if settings.notifications { "On" } else { "Off" }.to_string();
@@ -124,21 +126,31 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
             idx: 7,
         },
         Item::Row {
+            label: "ReplayGain",
+            value: replay_gain_val,
+            idx: 8,
+        },
+        Item::Row {
+            label: "ReplayGain Preamp",
+            value: replay_gain_preamp_val,
+            idx: 9,
+        },
+        Item::Row {
             label: "Queue Filter",
             value: queue_filter_val,
-            idx: 8,
+            idx: 10,
         },
         Item::Gap,
         Item::Heading("System"),
         Item::Row {
             label: "Daemon",
             value: daemon_val,
-            idx: 9,
+            idx: 11,
         },
         Item::Row {
             label: "Notifications",
             value: notifications_val,
-            idx: 10,
+            idx: 12,
         },
     ];
 
@@ -183,7 +195,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
 }
 
 /// Help-line text for the selected settings field. Indices MUST track the
-/// `Item::Row { idx }` order in `render`: 7 Scrobble, 8 Queue Filter, 9 Daemon, 10 Notifications.
+/// `Item::Row { idx }` order in `render`: 7 Scrobble, 8 gain mode, 9 gain preamp, 10 Queue Filter, 11 Daemon, 12 Notifications.
 // Each setting's cava-ok/not-installed cases kept adjacent; merging would split setting 2.
 #[allow(clippy::match_same_arms)]
 const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
@@ -198,11 +210,13 @@ const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
         5 => "← → or Enter to cycle repeat mode (off / one / all)",
         6 => "← → or Enter to toggle auto-continue (random songs when queue ends)",
         7 => "← → or Enter to toggle scrobbling (report plays to the server)",
-        8 => {
+        8 => "← → or Enter to cycle ReplayGain (off / track / album); on is not bit-perfect",
+        9 => "← → to adjust the ReplayGain preamp (-15 to +15 dB, step 1)",
+        10 => {
             "← → or Enter to toggle the QueueFilter rules from config.toml (bulk adds skip matches)"
         }
-        9 => "← → or Enter to toggle background daemon (takes effect on next launch)",
-        10 => "← → or Enter to toggle desktop notifications on track change",
+        11 => "← → or Enter to toggle background daemon (takes effect on next launch)",
+        12 => "← → or Enter to toggle desktop notifications on track change",
         _ => "",
     }
 }
@@ -276,19 +290,27 @@ mod tests {
             "idx 7 is Scrobble, not the daemon row"
         );
         assert!(
-            settings_help_text(8, true).contains("QueueFilter"),
-            "idx 8 is Queue Filter"
+            settings_help_text(8, true).contains("ReplayGain (off"),
+            "idx 8 is ReplayGain"
         );
         assert!(
-            settings_help_text(9, true).contains("daemon"),
-            "idx 9 is Daemon"
+            settings_help_text(9, true).contains("preamp"),
+            "idx 9 is the ReplayGain preamp"
         );
         assert!(
-            settings_help_text(10, true).contains("notifications"),
-            "idx 10 is Desktop Notifications"
+            settings_help_text(10, true).contains("QueueFilter"),
+            "idx 10 is Queue Filter"
+        );
+        assert!(
+            settings_help_text(11, true).contains("daemon"),
+            "idx 11 is Daemon"
+        );
+        assert!(
+            settings_help_text(12, true).contains("notifications"),
+            "idx 12 is Desktop Notifications"
         );
         assert_eq!(
-            settings_help_text(11, true),
+            settings_help_text(13, true),
             "",
             "no field beyond Notifications"
         );
