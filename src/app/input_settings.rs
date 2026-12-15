@@ -16,9 +16,10 @@ enum SettingChange {
     Scrobble,
     Daemon,
     Notifications,
+    QueueFilter,
 }
 
-const SETTINGS_FIELD_COUNT: usize = 10;
+const SETTINGS_FIELD_COUNT: usize = 11;
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -74,6 +75,7 @@ impl App {
             scrobble,
             daemon_enabled,
             notifications,
+            queue_filter,
             gradient,
             h_gradient,
         ) = {
@@ -95,6 +97,7 @@ impl App {
                 s.scrobble,
                 s.daemon_enabled,
                 s.notifications,
+                s.queue_filter,
                 s.current_theme().cava_gradient.clone(),
                 s.current_theme().cava_horizontal_gradient.clone(),
             )
@@ -110,6 +113,7 @@ impl App {
             SettingChange::Scrobble => DaemonRequest::SetScrobble(scrobble),
             SettingChange::Daemon => DaemonRequest::SetDaemonEnabled(daemon_enabled),
             SettingChange::Notifications => DaemonRequest::SetNotifications(notifications),
+            SettingChange::QueueFilter => DaemonRequest::SetQueueFilterEnabled(queue_filter),
         };
         if let Err(e) = self.client.request(req).await {
             let ds = self.daemon_state.read().await;
@@ -151,7 +155,8 @@ impl App {
             | SettingChange::AutoContinue
             | SettingChange::Scrobble
             | SettingChange::Daemon
-            | SettingChange::Notifications => {}
+            | SettingChange::Notifications
+            | SettingChange::QueueFilter => {}
         }
 
         Ok(())
@@ -227,10 +232,14 @@ fn adjust_setting(
             Some(SettingChange::Scrobble)
         }
         8 => {
+            s.queue_filter = !s.queue_filter;
+            Some(SettingChange::QueueFilter)
+        }
+        9 => {
             s.daemon_enabled = !s.daemon_enabled;
             Some(SettingChange::Daemon)
         }
-        9 => {
+        10 => {
             s.notifications = !s.notifications;
             Some(SettingChange::Notifications)
         }
@@ -250,6 +259,7 @@ fn change_message(s: &crate::app::state::SettingsState, change: SettingChange) -
         SettingChange::Scrobble => format!("Scrobble: {}", on_off(s.scrobble)),
         SettingChange::Daemon => format!("Daemon: {} (restart to apply)", on_off(s.daemon_enabled)),
         SettingChange::Notifications => format!("Notifications: {}", on_off(s.notifications)),
+        SettingChange::QueueFilter => format!("Queue filter: {}", on_off(s.queue_filter)),
     }
 }
 

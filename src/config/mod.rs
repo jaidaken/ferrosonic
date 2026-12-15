@@ -35,6 +35,8 @@ pub const KNOWN_CONFIG_KEYS: &[&str] = &[
     "Volume",
     "MusicFolderId",
     "MusicFolderChosen",
+    "QueueFilterEnabled",
+    "QueueFilter",
 ];
 
 /// A command run to obtain the password: a shell string or an argv array.
@@ -154,6 +156,19 @@ pub struct Config {
     /// to the server's first (default) library rather than all libraries.
     #[serde(rename = "MusicFolderChosen", default)]
     pub music_folder_chosen: bool,
+
+    /// Master switch for `queue_filter`; the rules stay in the file when off.
+    #[serde(
+        rename = "QueueFilterEnabled",
+        default = "Config::default_queue_filter_enabled"
+    )]
+    pub queue_filter_enabled: bool,
+
+    /// Exclusion rules, one per entry (`rating <= 1`, `genre = Podcast`, ...;
+    /// see [`crate::queue_filter::Rule`]). A song matching any rule is kept
+    /// out of bulk queue adds.
+    #[serde(rename = "QueueFilter", default)]
+    pub queue_filter: Vec<String>,
 }
 
 // Serialization mirror of Config; same independent TOML setting keys.
@@ -203,6 +218,10 @@ struct ConfigOnDisk<'a> {
         skip_serializing_if = "std::ops::Not::not"
     )]
     music_folder_chosen: bool,
+    #[serde(rename = "QueueFilterEnabled")]
+    queue_filter_enabled: bool,
+    #[serde(rename = "QueueFilter", skip_serializing_if = "<[String]>::is_empty")]
+    queue_filter: &'a [String],
 }
 
 // Serializes the revealed secret. Replaces a serialize_with fn whose
@@ -246,6 +265,8 @@ impl Config {
             volume: self.volume,
             music_folder_id: self.music_folder_id,
             music_folder_chosen: self.music_folder_chosen,
+            queue_filter_enabled: self.queue_filter_enabled,
+            queue_filter: &self.queue_filter,
         }
     }
 }
@@ -380,11 +401,27 @@ impl Default for Config {
             music_folder_chosen: false,
             password_eval: None,
             password_keyring: false,
+            queue_filter_enabled: Self::default_queue_filter_enabled(),
+            queue_filter: Vec::new(),
         }
     }
 }
 
 impl Config {
+    const fn default_queue_filter_enabled() -> bool {
+        true
+    }
+
+    /// The parsed `QueueFilter` rules, or none while `QueueFilterEnabled` is off.
+    #[must_use]
+    pub fn queue_rules(&self) -> Vec<crate::queue_filter::Rule> {
+        if self.queue_filter_enabled {
+            crate::queue_filter::parse_rules(&self.queue_filter)
+        } else {
+            Vec::new()
+        }
+    }
+
     const fn default_cava_size() -> u8 {
         40
     }
@@ -462,6 +499,11 @@ impl Config {
         let contents = std::fs::read_to_string(path)?;
         let mut config: Self = toml::from_str(&contents)?;
         config.resolve_password();
+        for line in &config.queue_filter {
+            if let Err(why) = crate::queue_filter::Rule::parse(line) {
+                warn!("Ignoring QueueFilter rule {:?}: {}", line, why);
+            }
+        }
         // Warn on unknown top-level keys so typos like `RepeateMode`
         // don't silently revert to the default.
         if let Ok(val) = toml::from_str::<toml::Value>(&contents) {

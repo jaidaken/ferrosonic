@@ -108,6 +108,13 @@ pub enum DaemonRequest {
     },
     /// Star or unstar the song with this ID.
     ToggleStarSong(String),
+    /// Rate the song with this ID: 1 to 5, or 0 to clear.
+    SetSongRating {
+        /// ID of the song.
+        id: String,
+        /// New rating, 0 to 5.
+        rating: u8,
+    },
     /// Fetch the albums of the artist with this ID.
     LoadArtist(String),
     /// Fetch the entire album library for the flat album-list view.
@@ -168,6 +175,8 @@ pub enum DaemonRequest {
     SetScrobble(bool),
     /// Enable or disable desktop notifications on track change.
     SetNotifications(bool),
+    /// Turn the configured queue filter rules on or off; the rules stay in the file.
+    SetQueueFilterEnabled(bool),
     /// Select the library to browse (`None` = all libraries).
     SetMusicFolder(Option<i64>),
     /// Set the repeat mode and persist the choice.
@@ -202,6 +211,9 @@ pub enum EnqueueMode {
         /// Index to start playing from, or `None` to stay stopped.
         play_from: Option<usize>,
     },
+    /// Replace the queue and play the song the user explicitly chose at this
+    /// index. That song is never filtered; the rest of the list is.
+    PlayPicked(usize),
     /// Append after the last queue entry.
     Append,
     /// Insert directly after this index.
@@ -296,6 +308,13 @@ pub enum DaemonEvent {
         id: String,
         /// New star state.
         starred: bool,
+    },
+    /// Rating of one song changed; `None` means cleared.
+    SongRatingChanged {
+        /// ID of the affected song.
+        id: String,
+        /// New rating, 1 to 5.
+        rating: Option<u8>,
     },
     /// New random-songs list.
     RandomChanged(Vec<Child>),

@@ -127,6 +127,8 @@ CoverArt = false
 CoverArtSize = 16
 Scrobble = true
 Notifications = true
+QueueFilterEnabled = true
+QueueFilter = ["rating <= 1", "genre = Podcast"]
 ```
 
 | Field | Description |
@@ -147,6 +149,22 @@ Notifications = true
 | `CoverArtSize` | Cover art pane width in columns (default 16) |
 | `Scrobble` | Report plays to the server, default `true` (classic `scrobble` + OpenSubsonic `reportPlayback`) |
 | `Notifications` | Desktop track-change notifications with cover art, default `true` |
+| `QueueFilter` | List of exclusion rules, default none. See [Queue filter](#queue-filter) |
+| `QueueFilterEnabled` | Master switch for `QueueFilter` (Settings, Queue Filter), default `true`; the rules stay in the file when off |
+
+### Queue filter
+
+`QueueFilter` lists rules; a song that matches any rule is left out when you add many songs at once (an album, a playlist, shuffle, random, auto-continue). One rule per string:
+
+| Rule | Matches |
+|---|---|
+| `rating = 2`, `rating <= 1` | rated exactly 2 stars, or 1 star at most. Unrated songs never match. |
+| `artist = Name` | artist equals Name, ignoring case |
+| `genre = Name` | genre equals Name, ignoring case |
+| `year = 1990-1999`, `year = 1985` | release year in the range (both ends included) |
+| `duration < 30`, `duration > 600` | shorter or longer than that many seconds |
+
+A rule ferrosonic cannot parse is logged as a warning at start and skipped. A song with no value for the field (no genre, no year) never matches. Songs you pick one at a time (a single track, or Enter on one track in a list) still play. The notification line says how many songs were skipped.
 
 Logs are written to `~/.config/ferrosonic/ferrosonic.log` (TUI) and `~/.config/ferrosonic/ferrosonicd.log` (daemon). The queue is persisted to `~/.config/ferrosonic/queue.json` so it survives daemon restarts.
 

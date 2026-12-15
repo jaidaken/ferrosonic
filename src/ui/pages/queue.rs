@@ -9,6 +9,7 @@ use ratatui::{
 };
 
 use crate::app::state::AppState;
+use crate::ui::styled_lines::rating_suffix;
 
 /// Render the Queue page.
 // Cohesive single match/render; splitting would fragment one logical unit.
@@ -102,6 +103,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &mut AppState<'_>) {
                     Span::styled(format!(" - {artist}"), artist_style)
                 },
                 Span::styled(format!(" [{duration}]"), Style::default().fg(colors.muted)),
+                Span::styled(rating_suffix(song), Style::default().fg(colors.muted)),
             ]);
 
             ListItem::new(line)

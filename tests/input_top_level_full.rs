@@ -92,6 +92,7 @@ async fn n_with_current_song_stars_it() {
             starred: None,
             sampling_rate: None,
             radio_stream_url: None,
+            user_rating: None,
         });
     }
     app.handle_key(key(KeyCode::Char('n'))).await.unwrap();

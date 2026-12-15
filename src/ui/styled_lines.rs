@@ -1,12 +1,27 @@
 //! Styled song-row line builders shared by pages.
 
-use crate::subsonic::models::Child;
+use crate::subsonic::models::{Child, MAX_RATING};
 use crate::ui::theme::ThemeColors;
 
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
+
+/// Compact rating tag for song rows, e.g. ` 4/5`; empty when unrated.
+///
+/// ```
+/// use ferrosonic::subsonic::models::Child;
+/// use ferrosonic::ui::styled_lines::rating_suffix;
+/// let c = Child { user_rating: Some(4), ..Default::default() };
+/// assert_eq!(rating_suffix(&c), " 4/5");
+/// assert_eq!(rating_suffix(&Child::default()), "");
+/// ```
+#[must_use]
+pub fn rating_suffix(song: &Child) -> String {
+    song.user_rating
+        .map_or_else(String::new, |r| format!(" {r}/{MAX_RATING}"))
+}
 
 /// Styled row for a song with its artist name shown.
 #[must_use]
@@ -36,6 +51,7 @@ pub fn get_song_with_artist_line<'a>(
             format!(" [{}]", song.format_duration()),
             Style::default().fg(duration_color),
         ),
+        Span::styled(rating_suffix(song), Style::default().fg(duration_color)),
     ]);
 
     line
@@ -82,6 +98,7 @@ pub fn get_song_without_artist_line<'a>(
             format!(" [{duration}]"),
             Style::default().fg(duration_color),
         ),
+        Span::styled(rating_suffix(song), Style::default().fg(duration_color)),
     ]);
     line
 }

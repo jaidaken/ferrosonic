@@ -2,7 +2,7 @@ use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest, Page};
+use super::{App, AppState, DaemonRequest, Page, RatingTarget};
 
 impl App {
     /// Handle terminal events. Pub for integration tests; production
@@ -91,6 +91,42 @@ impl App {
             drop(cs);
             drop(ds);
             return self.handle_playlist_picker_key(key).await;
+        }
+
+        // Rating prefix (`*` or `N`) was pressed: a 0-5 key rates, any other key cancels and acts normally.
+        if let Some(target) = state.client.rating_target.take() {
+            if key.code == KeyCode::Esc {
+                return Ok(());
+            }
+            let rating = match key.code {
+                KeyCode::Char(c) if key.modifiers == KeyModifiers::NONE => {
+                    c.to_digit(6).and_then(|d| u8::try_from(d).ok())
+                }
+                _ => None,
+            };
+            if let Some(rating) = rating {
+                let song = match target {
+                    RatingTarget::Selected => state.highlighted_song(),
+                    RatingTarget::Playing => state.daemon.now_playing.song.clone(),
+                };
+                let Some(id) = song.filter(|s| !s.is_radio()).map(|s| s.id) else {
+                    state.client.notify("No song to rate");
+                    return Ok(());
+                };
+                state.client.notify(if rating == 0 {
+                    "Rating cleared".to_string()
+                } else {
+                    format!("Rated {rating}/5")
+                });
+                let _ = state;
+                drop(cs);
+                drop(ds);
+                let _ = self
+                    .client
+                    .request(DaemonRequest::SetSongRating { id, rating })
+                    .await;
+                return Ok(());
+            }
         }
 
         // Page-switch keys revert unsaved edits. Digits mirror F1-F6 so they gate too, but only after text-input routing declines them.
@@ -260,6 +296,16 @@ impl App {
                 if let Some(id) = song_id {
                     let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
                 }
+                return Ok(());
+            }
+            (KeyCode::Char('*'), _) => {
+                state.client.rating_target = Some(RatingTarget::Selected);
+                state.client.notify("Rate selected song: 0-5 (0 clears)");
+                return Ok(());
+            }
+            (KeyCode::Char('N'), _) => {
+                state.client.rating_target = Some(RatingTarget::Playing);
+                state.client.notify("Rate playing song: 0-5 (0 clears)");
                 return Ok(());
             }
             (KeyCode::Char('T'), _) => {

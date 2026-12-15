@@ -327,6 +327,14 @@ pub struct Child {
     /// Star timestamp; present only when the song is starred.
     #[serde(default)]
     pub starred: Option<String>,
+    /// The account's own rating, 1 to 5; absent when unrated.
+    #[serde(
+        default,
+        rename = "userRating",
+        deserialize_with = "de_user_rating",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub user_rating: Option<u8>,
     /// Raw stream URL when this entry is an internet radio station rather
     /// than a library song. Playback hands this to mpv directly instead of
     /// building a `rest/stream` URL from `id`. Never set by the server.
@@ -334,7 +342,30 @@ pub struct Child {
     pub radio_stream_url: Option<String>,
 }
 
+/// Highest Subsonic rating.
+pub const MAX_RATING: u8 = 5;
+
+/// A rating outside 1 to 5 (servers send 0 for none) reads as unrated.
+fn de_user_rating<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    let raw = Option::<u8>::deserialize(d)?;
+    Ok(raw.filter(|r| (1..=MAX_RATING).contains(r)))
+}
+
 impl Child {
+    /// Rating as the MPRIS `xesam:userRating` value (0.0 to 1.0); `None` when unrated.
+    ///
+    /// ```
+    /// use ferrosonic::subsonic::models::Child;
+    /// let c = Child { user_rating: Some(4), ..Default::default() };
+    /// assert_eq!(c.mpris_rating(), Some(0.8));
+    /// assert_eq!(Child::default().mpris_rating(), None);
+    /// ```
+    #[must_use]
+    pub fn mpris_rating(&self) -> Option<f64> {
+        self.user_rating
+            .map(|r| f64::from(r) / f64::from(MAX_RATING))
+    }
+
     /// Cover art ID preferring the album cover over the per-song embedded art.
     ///
     /// Navidrome serves the song `coverArt` (`mf-<id>`) as the file's embedded

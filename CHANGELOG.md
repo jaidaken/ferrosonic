@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Song ratings.** `N` then 0-5 rates the playing song, `*` then 0-5 rates the
+  highlighted song (0 clears, any other key cancels). The rating shows as
+  `4/5` after the duration in song lists, the queue and the now-playing title,
+  and MPRIS publishes it as `xesam:userRating` (0.0 to 1.0, absent when
+  unrated). It is sent to the server with `setRating`, so other clients see it.
+
+- **Queue filter.** `QueueFilter` in `config.toml` lists exclusion rules
+  (`rating <= 1`, `artist = X`, `genre = X`, `year = 1990-1999`,
+  `duration < 30`, `duration > 600`). Songs matching any rule are left out of
+  albums, playlists, shuffles and auto-continue; a song you pick on its own
+  still plays. The notification line reports how many were skipped. Settings
+  has a Queue Filter row to turn the rules off without deleting them
+  (`QueueFilterEnabled`).
+
 ### Changed
 
 - **All D-Bus code runs on zbus 6.** MPRIS (`mpris-server` 0.11), desktop

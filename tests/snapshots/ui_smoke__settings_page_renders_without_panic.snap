@@ -1,6 +1,5 @@
 ---
 source: tests/ui_smoke.rs
-assertion_line: 64
 expression: frame
 ---
  F1 Library  │  F2 Queue  │  F3 Quick Play  │  F4             ⏮︎   ⏵︎   ⏸︎   ⏹︎   ⏭︎ 
@@ -18,10 +17,10 @@ expression: frame
 │  Repeat            Off                                                       │
 │  Auto-continue     Off                                                       │
 │  Scrobble          On                                                        │
+│  Queue Filter      On                                                        │
 │                                                                              │
 │System                                                                        │
 │  Daemon            On                                                        │
-│  Notifications     On                                                        │
 │← → or Enter to change theme (auto-saves)                                     │
 └──────────────────────────────────────────────────────────────────────────────┘
                                                                                 

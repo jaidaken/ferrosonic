@@ -206,6 +206,8 @@ pub struct SettingsState {
     pub scrobble: bool,
     /// Show a desktop notification on track change.
     pub notifications: bool,
+    /// Apply the configured queue filter rules to bulk queue adds.
+    pub queue_filter: bool,
 }
 
 impl Default for SettingsState {
@@ -223,6 +225,7 @@ impl Default for SettingsState {
             cover_art_size: 16,
             scrobble: true,
             notifications: true,
+            queue_filter: true,
         }
     }
 }

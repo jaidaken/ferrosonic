@@ -39,6 +39,25 @@ impl DaemonState {
     pub fn current_song(&self) -> Option<&Child> {
         self.queue_position.and_then(|pos| self.queue.get(pos))
     }
+
+    /// Set `rating` on every cached copy of song `id`.
+    pub fn set_song_rating(&mut self, id: &str, rating: Option<u8>) {
+        let lib = &mut self.library;
+        let lists = [
+            &mut self.queue,
+            &mut lib.random_songs,
+            &mut lib.starred_songs,
+        ]
+        .into_iter()
+        .chain(lib.album_songs_cache.values_mut())
+        .chain(lib.playlist_songs_cache.values_mut());
+        for song in lists.flatten().filter(|s| s.id == id) {
+            song.user_rating = rating;
+        }
+        if let Some(np) = self.now_playing.song.as_mut().filter(|s| s.id == id) {
+            np.user_rating = rating;
+        }
+    }
 }
 
 /// Coarse playback status.

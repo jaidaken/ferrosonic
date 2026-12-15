@@ -141,6 +141,7 @@ async fn i_in_search_mode_for_album_inserts_next() {
             starred: None,
             sampling_rate: None,
             radio_stream_url: None,
+            user_rating: None,
         });
         s.queue_position = Some(0);
     }

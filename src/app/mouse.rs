@@ -231,9 +231,7 @@ impl App {
                 .client
                 .request(DaemonRequest::EnqueueSongs {
                     songs,
-                    mode: EnqueueMode::Replace {
-                        play_from: Some(item_index),
-                    },
+                    mode: EnqueueMode::PlayPicked(item_index),
                 })
                 .await
                 .map(|_| ())

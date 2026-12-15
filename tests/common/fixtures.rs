@@ -26,6 +26,7 @@ pub fn song(id: &str, title: &str) -> Child {
         disc_number: None,
         starred: None,
         radio_stream_url: None,
+        user_rating: None,
     }
 }
 

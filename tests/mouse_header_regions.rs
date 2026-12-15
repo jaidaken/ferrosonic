@@ -156,6 +156,7 @@ async fn click_on_now_playing_progress_bar_seeks() {
             starred: None,
             sampling_rate: None,
             radio_stream_url: None,
+            user_rating: None,
         });
     }
     fx.app.handle_mouse(click(40, 27)).await.unwrap();

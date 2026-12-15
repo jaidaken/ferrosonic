@@ -57,6 +57,7 @@ fn song(id: &str) -> Child {
         disc_number: None,
         starred: None,
         radio_stream_url: None,
+        user_rating: None,
     }
 }
 

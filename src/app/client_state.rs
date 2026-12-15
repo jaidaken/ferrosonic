@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::app::state::{
     ArtistsState, CavaRow, LayoutAreas, Notification, Page, PlaylistPicker, PlaylistsState,
-    QueueState, ServerState, SettingsState, SongsState,
+    QueueState, RatingTarget, ServerState, SettingsState, SongsState,
 };
 
 /// All client-local UI state; never leaves the TUI process.
@@ -39,6 +39,8 @@ pub struct ClientState {
     pub daemon_backed: bool,
     /// True while the quit-confirm prompt (stop the daemon?) is showing.
     pub quit_prompt: bool,
+    /// Set after the rating prefix key; the next 0-5 key rates this target.
+    pub rating_target: Option<RatingTarget>,
     /// Latest parsed cava frame, one entry per row.
     pub cava_screen: Vec<CavaRow>,
     /// Whether a cava binary was found on PATH.

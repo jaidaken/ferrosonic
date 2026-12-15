@@ -153,6 +153,18 @@ impl SubsonicClient {
             .await
     }
 
+    /// Set the song's rating to `rating` (1 to 5); 0 clears it.
+    ///
+    /// # Errors
+    /// Returns a `SubsonicError` if the request fails or the response cannot be parsed.
+    pub async fn set_rating(&self, id: &str, rating: u8) -> Result<(), SubsonicError> {
+        self.request_action(&format!(
+            "setRating?id={}&rating={rating}",
+            urlencoding::encode(id)
+        ))
+        .await
+    }
+
     /// Create a new server-side playlist `name` containing `song_ids`, in order.
     ///
     /// # Errors

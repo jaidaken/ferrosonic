@@ -40,6 +40,7 @@ fn song_with_cover(id: &str, cover: &str) -> Child {
         starred: None,
         sampling_rate: None,
         radio_stream_url: None,
+        user_rating: None,
     }
 }
 

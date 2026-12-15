@@ -93,6 +93,15 @@ pub async fn apply_event(
         DaemonEvent::SongStarChanged { id, starred } => {
             apply_song_star_changed(daemon_state, client_state, id, starred).await;
         }
+        DaemonEvent::SongRatingChanged { id, rating } => {
+            daemon_state.write().await.set_song_rating(&id, rating);
+            let cs = &mut *client_state.write().await;
+            for song in cs.artists.songs.iter_mut().chain(&mut cs.playlists.songs) {
+                if song.id == id {
+                    song.user_rating = rating;
+                }
+            }
+        }
         DaemonEvent::Notification { message, is_error } => {
             let mut cs = client_state.write().await;
             if is_error {
@@ -438,6 +447,7 @@ async fn apply_config_changed(
     let auto_continue = cfg.auto_continue;
     let scrobble = cfg.scrobble;
     let notifications = cfg.notifications;
+    let queue_filter = cfg.queue_filter_enabled;
     {
         let mut ds = daemon_state.write().await;
         ds.config = cfg;
@@ -450,6 +460,7 @@ async fn apply_config_changed(
         cs.settings_state.auto_continue = auto_continue;
         cs.settings_state.scrobble = scrobble;
         cs.settings_state.notifications = notifications;
+        cs.settings_state.queue_filter = queue_filter;
     }
 
     if cover_art_enabled {

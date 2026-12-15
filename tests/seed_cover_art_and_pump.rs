@@ -32,6 +32,7 @@ fn song_with_cover(id: &str, cover_id: &str) -> Child {
         starred: None,
         sampling_rate: None,
         radio_stream_url: None,
+        user_rating: None,
     }
 }
 
@@ -187,6 +188,7 @@ async fn apply_event_now_playing_clears_cover_when_no_cover_id() {
             starred: None,
             sampling_rate: None,
             radio_stream_url: None,
+            user_rating: None,
         }),
         state: ferrosonic::daemon::state::PlaybackState::Playing,
         position: 0.0,

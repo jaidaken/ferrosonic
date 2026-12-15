@@ -60,6 +60,16 @@ async fn set_notifications_persists() {
 
 #[tokio::test]
 #[serial]
+async fn set_queue_filter_enabled_persists() {
+    let td = TestDaemon::new().await;
+    td.core.set_queue_filter_enabled(false).await.unwrap();
+    assert!(!td.state.read().await.config.queue_filter_enabled);
+    td.core.set_queue_filter_enabled(true).await.unwrap();
+    assert!(td.state.read().await.config.queue_filter_enabled);
+}
+
+#[tokio::test]
+#[serial]
 async fn set_repeat_mode_persists_and_broadcasts() {
     let td = TestDaemon::new().await;
     let mut rx = td.core.subscribe();

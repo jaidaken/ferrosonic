@@ -7,7 +7,8 @@ use tracing::{error, info};
 use crate::daemon::core::{DaemonCore, PlayMode};
 use crate::daemon::state::DaemonState;
 use crate::error::Error;
-use crate::ipc::protocol::DaemonEvent;
+use crate::ipc::protocol::{DaemonEvent, EnqueueMode};
+use crate::queue_filter::filter_songs;
 
 /// ID of the song the current track auto-advances to (repeat-aware): the
 /// song mpv must hold as its gapless preload.
@@ -17,7 +18,57 @@ fn auto_next_id(state: &DaemonState) -> Option<String> {
     state.queue.get(next).map(|s| s.id.clone())
 }
 
+/// Text for the notification line after a filter dropped `removed` of `total` songs.
+pub(super) fn skipped_message(removed: usize, total: usize) -> String {
+    if removed == total {
+        format!("Queue filter skipped all {total} songs, nothing added")
+    } else if removed == 1 {
+        "Queue filter skipped 1 song".to_string()
+    } else {
+        format!("Queue filter skipped {removed} songs")
+    }
+}
+
 impl DaemonCore {
+    /// Apply the config's queue filter to a bulk add. A single song is an explicit pick and
+    /// passes untouched, as does the song a `PlayPicked` mode names. Returns the surviving songs and the
+    /// mode (a start index follows its song), or `None` when every song was
+    /// filtered, so the queue stays as it was. Notifies how many songs were skipped.
+    pub async fn filter_enqueue(
+        &self,
+        songs: Vec<crate::subsonic::models::Child>,
+        mode: EnqueueMode,
+    ) -> Option<(Vec<crate::subsonic::models::Child>, EnqueueMode)> {
+        if songs.len() <= 1 {
+            return Some((songs, mode));
+        }
+        let rules = self.state.read().await.config.queue_rules();
+        let total = songs.len();
+        let (exempt, start) = match &mode {
+            EnqueueMode::Replace { play_from } => (None, *play_from),
+            EnqueueMode::PlayPicked(i) => (Some(*i), Some(*i)),
+            EnqueueMode::Append | EnqueueMode::InsertAfter(_) => (None, None),
+        };
+        let out = filter_songs(&rules, songs, exempt, start);
+        if out.removed > 0 {
+            self.emit(DaemonEvent::Notification {
+                message: skipped_message(out.removed, total),
+                is_error: out.songs.is_empty(),
+            });
+        }
+        if out.songs.is_empty() {
+            return None;
+        }
+        let mode = match mode {
+            EnqueueMode::Replace { .. } => EnqueueMode::Replace {
+                play_from: out.start,
+            },
+            EnqueueMode::PlayPicked(_) => EnqueueMode::PlayPicked(out.start.unwrap_or(0)),
+            other @ (EnqueueMode::Append | EnqueueMode::InsertAfter(_)) => other,
+        };
+        Some((out.songs, mode))
+    }
+
     /// Replace queue + play target under a single state write lock so the queue cannot be mutated between the swap and the play setup. If `play_from` is None, only the queue is replaced.
     ///
     /// # Errors
@@ -144,10 +195,16 @@ impl DaemonCore {
                 return Ok(());
             }
         };
+        let Some((queued, _)) = self
+            .filter_enqueue(songs.clone(), EnqueueMode::Replace { play_from: Some(0) })
+            .await
+        else {
+            return Ok(());
+        };
         {
             let mut state = self.state.write().await;
             state.library.random_songs.clone_from(&songs);
-            state.queue.clone_from(&songs);
+            state.queue = queued;
             state.queue_position = None;
         }
         self.clear_cover_cache().await;
