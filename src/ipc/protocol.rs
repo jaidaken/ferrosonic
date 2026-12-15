@@ -46,6 +46,8 @@ pub enum DaemonRequest {
     ShuffleQueue,
     /// Replace the queue with the whole library, shuffled.
     ShuffleLibrary,
+    /// Replace the queue with one random album and play it.
+    PlayRandomAlbum,
     /// Move a queue entry from one index to another.
     MoveQueueItem {
         /// Index the entry currently occupies.

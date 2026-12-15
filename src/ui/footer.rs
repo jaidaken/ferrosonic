@@ -8,6 +8,7 @@ use ratatui::{
     widgets::Widget,
 };
 
+use crate::app::keys::{Action, Keymap};
 use crate::app::state::{Notification, Page};
 use crate::ui::theme::ThemeColors;
 
@@ -18,18 +19,20 @@ pub struct Footer<'a> {
     notification: Option<&'a Notification>,
     repeat_mode: crate::config::RepeatMode,
     colors: ThemeColors,
+    keymap: &'a Keymap,
 }
 
 impl<'a> Footer<'a> {
-    /// Footer for `page` with the theme palette.
+    /// Footer for `page` with the theme palette, hinting the keys of `keymap`.
     #[must_use]
-    pub const fn new(page: Page, colors: ThemeColors) -> Self {
+    pub const fn new(page: Page, colors: ThemeColors, keymap: &'a Keymap) -> Self {
         Self {
             page,
             sample_rate: None,
             notification: None,
             repeat_mode: crate::config::RepeatMode::Off,
             colors,
+            keymap,
         }
     }
 
@@ -55,74 +58,93 @@ impl<'a> Footer<'a> {
     }
 
     fn global_keybinds(&self) -> Vec<(String, String)> {
-        let repeat_label = format!("Repeat ({})", self.repeat_mode.label());
+        let k = self.keymap;
+        let first = |a: &[Action]| k.first_labels(a, "/");
         // `n: Star playing` is shown on the page row next to
         // `m: Star selected` for music pages; on Server / Settings
         // it lives here on the global row so it's still visible.
         let mut v = vec![
-            ("q".into(), "Quit".into()),
-            ("p/Space".into(), "Pause".into()),
-            ("h".into(), "Prev".into()),
-            ("l".into(), "Next".into()),
-            ("r".into(), repeat_label),
-            ("-/+".into(), "Volume".into()),
-            ("Shift+T".into(), "Shuffle library".into()),
+            (k.all_labels(&[Action::Quit], "/"), "Quit".to_string()),
+            (k.all_labels(&[Action::Pause], "/"), "Pause".to_string()),
+            (first(&[Action::Prev]), "Prev".to_string()),
+            (first(&[Action::Next]), "Next".to_string()),
+            (
+                first(&[Action::Repeat]),
+                format!("Repeat ({})", self.repeat_mode.label()),
+            ),
+            (
+                first(&[Action::VolumeDown, Action::VolumeUp]),
+                "Volume".to_string(),
+            ),
+            (
+                first(&[Action::ShuffleLibrary]),
+                "Shuffle library".to_string(),
+            ),
+            (first(&[Action::RandomAlbum]), "Random album".to_string()),
         ];
         if matches!(self.page, Page::Server | Page::Settings) {
-            v.push(("n".into(), "Star playing".into()));
+            v.push((first(&[Action::StarPlaying]), "Star playing".to_string()));
         }
+        v.retain(|(keys, _)| !keys.is_empty());
         v
     }
 
     fn page_keybinds(&self) -> Vec<(String, String)> {
-        let s = |k: &str, d: &str| (k.to_string(), d.to_string());
-        match self.page {
-            Page::QuickPlay => vec![
-                s("n", "Star playing"),
-                s("m", "Star selected"),
-                s("Enter", "Play"),
-            ],
+        let k = self.keymap;
+        let first = |a: &[Action]| k.first_labels(a, "/");
+        let play = (first(&[Action::Activate]), "Play");
+        let star_playing = (first(&[Action::StarPlaying]), "Star playing");
+        let star = (first(&[Action::StarSelected]), "Star selected");
+        let rows: Vec<(String, &str)> = match self.page {
+            Page::QuickPlay => vec![star_playing, star, play],
             Page::Library => vec![
-                s("n", "Star playing"),
-                s("m", "Star selected"),
-                s("/", "Search"),
-                s("←/→", "Focus"),
-                s("v", "Albums/Artists"),
-                s("f", "Library"),
-                s("s", "Sort"),
-                s("e", "Add"),
-                s("i", "Add next"),
-                s("t", "Shuffle"),
-                s("Enter", "Play"),
+                star_playing,
+                star,
+                (first(&[Action::Search]), "Search"),
+                (first(&[Action::FocusLeft, Action::FocusRight]), "Focus"),
+                (first(&[Action::ViewToggle]), "Albums/Artists"),
+                (first(&[Action::FolderCycle]), "Library"),
+                (first(&[Action::Sort]), "Sort"),
+                (first(&[Action::Enqueue]), "Add"),
+                (first(&[Action::PlayNext]), "Add next"),
+                (first(&[Action::Shuffle]), "Shuffle"),
+                play,
             ],
             Page::Queue => vec![
-                s("n", "Star playing"),
-                s("m", "Star selected"),
-                s("d", "Remove"),
-                s("J/K", "Move"),
-                s("t", "Shuffle"),
-                s("s", "Save playlist"),
-                s("c", "Clear history"),
-                s("Enter", "Play"),
+                star_playing,
+                star,
+                (first(&[Action::Remove]), "Remove"),
+                (first(&[Action::MoveDown, Action::MoveUp]), "Move"),
+                (first(&[Action::Shuffle]), "Shuffle"),
+                (first(&[Action::SavePlaylist]), "Save playlist"),
+                (first(&[Action::ClearHistory]), "Clear history"),
+                play,
             ],
             Page::Playlists => vec![
-                s("Enter", "Play"),
-                s("e/i", "Queue"),
-                s("a", "→ Playlist"),
-                s("R", "Rename"),
-                s("D", "Delete"),
-                s("d", "Remove"),
-                s("J/K", "Reorder"),
-                s("t", "Shuffle"),
-                s("m", "Star"),
+                play,
+                (first(&[Action::Enqueue, Action::PlayNext]), "Queue"),
+                (first(&[Action::AddToPlaylist]), "→ Playlist"),
+                (first(&[Action::RenamePlaylist]), "Rename"),
+                (first(&[Action::DeletePlaylist]), "Delete"),
+                (first(&[Action::Remove]), "Remove"),
+                (first(&[Action::MoveDown, Action::MoveUp]), "Reorder"),
+                (first(&[Action::Shuffle]), "Shuffle"),
+                (first(&[Action::StarSelected]), "Star"),
             ],
             Page::Server => vec![
-                s("Tab", "Next field"),
-                s("Enter", "Test/Save"),
-                s("Ctrl+R", "Refresh"),
+                (first(&[Action::FocusNext]), "Next field"),
+                (first(&[Action::Activate]), "Test/Save"),
+                (first(&[Action::Refresh]), "Refresh"),
             ],
-            Page::Settings => vec![s("←/→/Enter", "Change")],
-        }
+            Page::Settings => vec![(
+                k.all_labels(&[Action::SettingDecrease, Action::SettingIncrease], "/"),
+                "Change",
+            )],
+        };
+        rows.into_iter()
+            .filter(|(keys, _)| !keys.is_empty())
+            .map(|(keys, caption)| (keys, caption.to_string()))
+            .collect()
     }
 }
 
@@ -157,7 +179,7 @@ impl Widget for Footer<'_> {
         let left = chunks[0];
         let right = chunks[1];
 
-        // Keybinds always render — notifications no longer hide them.
+        // Keybinds always render : notifications no longer hide them.
         let global_line = render_binds(&self.global_keybinds(), &self.colors);
         buf.set_line(left.x, left.y, &global_line, left.width);
         if area.height >= 2 {

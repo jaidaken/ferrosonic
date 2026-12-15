@@ -2,7 +2,9 @@ use crossterm::event::{self, KeyCode};
 
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest};
+use super::keys::Action;
+use super::paging;
+use super::{App, AppState, DaemonRequest, Page};
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -80,8 +82,20 @@ impl App {
             return Ok(());
         }
 
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
+        let act = state.client.keymap.page_action(Page::Queue, &key);
+        if let Some(jump) = act.and_then(Action::jump) {
+            let height = paging::pane_rows(state.client.layout.content);
+            state.client.queue_state.selected = paging::jump_index(
+                state.client.queue_state.selected,
+                state.daemon.queue.len(),
+                height,
+                jump,
+            );
+            return Ok(());
+        }
+
+        match act {
+            Some(Action::Up) => {
                 if let Some(sel) = state.client.queue_state.selected {
                     if sel > 0 {
                         state.client.queue_state.selected = Some(sel - 1);
@@ -90,7 +104,7 @@ impl App {
                     state.client.queue_state.selected = Some(0);
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            Some(Action::Down) => {
                 let max = state.daemon.queue.len().saturating_sub(1);
                 if let Some(sel) = state.client.queue_state.selected {
                     if sel < max {
@@ -100,7 +114,7 @@ impl App {
                     state.client.queue_state.selected = Some(0);
                 }
             }
-            KeyCode::Enter => {
+            Some(Action::Activate) => {
                 if let Some(idx) = state.client.queue_state.selected {
                     if idx < state.daemon.queue.len() {
                         let _ = state;
@@ -115,7 +129,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('d') => {
+            Some(Action::Remove) => {
                 if let Some(idx) = state.client.queue_state.selected {
                     if idx < state.daemon.queue.len() {
                         let removed_title = state
@@ -142,7 +156,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('J') => {
+            Some(Action::MoveDown) => {
                 if let Some(idx) = state.client.queue_state.selected {
                     if idx + 1 < state.daemon.queue.len() {
                         state.client.queue_state.selected = Some(idx + 1);
@@ -160,7 +174,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('K') => {
+            Some(Action::MoveUp) => {
                 if let Some(idx) = state.client.queue_state.selected {
                     if idx > 0 {
                         state.client.queue_state.selected = Some(idx - 1);
@@ -178,7 +192,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('t') => {
+            Some(Action::Shuffle) => {
                 state.client.notify("Queue shuffled");
                 let _ = state;
                 drop(cs);
@@ -186,7 +200,7 @@ impl App {
                 let _ = self.client.request(DaemonRequest::ShuffleQueue).await;
                 return Ok(());
             }
-            KeyCode::Char('s') => {
+            Some(Action::SavePlaylist) => {
                 if state.daemon.queue.is_empty() {
                     state.client.notify("Queue is empty");
                 } else {
@@ -194,7 +208,7 @@ impl App {
                     state.client.queue_state.playlist_name.clear();
                 }
             }
-            KeyCode::Char('c') => {
+            Some(Action::ClearHistory) => {
                 let pos = state.daemon.queue_position;
                 let sel_before = state.client.queue_state.selected;
                 let _ = state;
@@ -223,7 +237,7 @@ impl App {
                 }
                 return Ok(());
             }
-            KeyCode::Char('m') => {
+            Some(Action::StarSelected) => {
                 // A station has no server-side star; the request would be rejected and the row would flicker.
                 let song_id = state
                     .client
@@ -240,7 +254,7 @@ impl App {
                 }
                 return Ok(());
             }
-            KeyCode::Char('a') => {
+            Some(Action::AddToPlaylist) => {
                 let idx = state.client.queue_state.selected;
                 // A station is not a library song; updatePlaylist would reject the radio: id.
                 let song = idx

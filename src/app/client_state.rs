@@ -48,6 +48,8 @@ pub struct ClientState {
     /// When the volume last changed; the now-playing strip shows the
     /// volume slider instead of the progress bar for a short while after.
     pub volume_adjusted_at: Option<Instant>,
+    /// Active key bindings: defaults plus the `[keys]` config table.
+    pub keymap: std::sync::Arc<crate::app::keys::Keymap>,
 }
 
 /// How long the volume slider stays up after the last change.

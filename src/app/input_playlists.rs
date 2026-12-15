@@ -2,7 +2,9 @@ use crossterm::event::{self, KeyCode};
 
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest, EnqueueMode};
+use super::keys::Action;
+use super::paging;
+use super::{App, AppState, DaemonRequest, EnqueueMode, Page};
 
 impl App {
     // Cohesive playlist/song key-match; the rename + delete-confirm modal overlays already route out to sub-handlers. The remaining single match stays intact (splitting it adds per-arm allows, not clarity).
@@ -33,20 +35,54 @@ impl App {
             return self.handle_playlists_delete_confirm_key(key).await;
         }
 
-        match key.code {
-            KeyCode::Tab => {
+        let act = state.client.keymap.page_action(Page::Playlists, &key);
+        if let Some(jump) = act.and_then(Action::jump) {
+            if state.client.playlists.focus == 0 {
+                let height = paging::pane_rows(
+                    state
+                        .client
+                        .layout
+                        .content_left
+                        .unwrap_or(state.client.layout.content),
+                );
+                state.client.playlists.selected_playlist = paging::jump_index(
+                    state.client.playlists.selected_playlist,
+                    state.daemon.library.playlists.len(),
+                    height,
+                    jump,
+                );
+            } else {
+                let height = paging::pane_rows(
+                    state
+                        .client
+                        .layout
+                        .content_right
+                        .unwrap_or(state.client.layout.content),
+                );
+                state.client.playlists.selected_song = paging::jump_index(
+                    state.client.playlists.selected_song,
+                    state.client.playlists.songs.len(),
+                    height,
+                    jump,
+                );
+            }
+            return Ok(());
+        }
+
+        match act {
+            Some(Action::FocusNext) => {
                 state.client.playlists.focus = (state.client.playlists.focus + 1) % 2;
             }
-            KeyCode::Left => {
+            Some(Action::FocusLeft) => {
                 state.client.playlists.focus = 0;
             }
-            KeyCode::Right if !state.client.playlists.songs.is_empty() => {
+            Some(Action::FocusRight) if !state.client.playlists.songs.is_empty() => {
                 state.client.playlists.focus = 1;
                 if state.client.playlists.selected_song.is_none() {
                     state.client.playlists.selected_song = Some(0);
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
+            Some(Action::Up) => {
                 if state.client.playlists.focus == 0 {
                     if let Some(sel) = state.client.playlists.selected_playlist {
                         if sel > 0 {
@@ -63,7 +99,7 @@ impl App {
                     state.client.playlists.selected_song = Some(0);
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            Some(Action::Down) => {
                 if state.client.playlists.focus == 0 {
                     let max = state.daemon.library.playlists.len().saturating_sub(1);
                     if let Some(sel) = state.client.playlists.selected_playlist {
@@ -84,7 +120,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Enter => {
+            Some(Action::Activate) => {
                 if state.client.playlists.focus == 0 {
                     if let Some(idx) = state.client.playlists.selected_playlist {
                         if let Some(playlist) = state.daemon.library.playlists.get(idx) {
@@ -132,7 +168,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('e') => {
+            Some(Action::Enqueue) => {
                 if state.client.playlists.focus == 1 {
                     if let Some(idx) = state.client.playlists.selected_song {
                         if let Some(song) = state.client.playlists.songs.get(idx).cloned() {
@@ -166,7 +202,7 @@ impl App {
                         .await;
                 }
             }
-            KeyCode::Char('i') => {
+            Some(Action::PlayNext) => {
                 let insert_pos = state.daemon.queue_position;
                 if state.client.playlists.focus == 1 {
                     if let Some(idx) = state.client.playlists.selected_song {
@@ -189,7 +225,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('t') => {
+            Some(Action::Shuffle) => {
                 use rand::seq::SliceRandom;
                 if !state.client.playlists.songs.is_empty() {
                     let mut songs = state.client.playlists.songs.clone();
@@ -208,7 +244,7 @@ impl App {
                         .map_err(Error::from);
                 }
             }
-            KeyCode::Char('m') if state.client.playlists.focus == 1 => {
+            Some(Action::StarSelected) if state.client.playlists.focus == 1 => {
                 let song_id =
                     state.client.playlists.selected_song.and_then(|idx| {
                         state.client.playlists.songs.get(idx).map(|s| s.id.clone())
@@ -221,7 +257,7 @@ impl App {
                 }
                 return Ok(());
             }
-            KeyCode::Char('R') if state.client.playlists.focus == 0 => {
+            Some(Action::RenamePlaylist) if state.client.playlists.focus == 0 => {
                 if let Some(p) = state
                     .client
                     .playlists
@@ -232,7 +268,7 @@ impl App {
                     state.client.playlists.renaming = true;
                 }
             }
-            KeyCode::Char('D') if state.client.playlists.focus == 0 => {
+            Some(Action::DeletePlaylist) if state.client.playlists.focus == 0 => {
                 if state
                     .client
                     .playlists
@@ -243,7 +279,7 @@ impl App {
                     state.client.playlists.confirming_delete = true;
                 }
             }
-            KeyCode::Char('d') if state.client.playlists.focus == 1 => {
+            Some(Action::Remove) if state.client.playlists.focus == 1 => {
                 let playlist_id = state
                     .client
                     .playlists
@@ -274,19 +310,19 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('J') if state.client.playlists.focus == 1 => {
+            Some(Action::MoveDown) if state.client.playlists.focus == 1 => {
                 let _ = state;
                 drop(cs);
                 drop(ds);
                 return self.move_playlist_song(1).await;
             }
-            KeyCode::Char('K') if state.client.playlists.focus == 1 => {
+            Some(Action::MoveUp) if state.client.playlists.focus == 1 => {
                 let _ = state;
                 drop(cs);
                 drop(ds);
                 return self.move_playlist_song(-1).await;
             }
-            KeyCode::Char('a') if state.client.playlists.focus == 1 => {
+            Some(Action::AddToPlaylist) if state.client.playlists.focus == 1 => {
                 let song = state
                     .client
                     .playlists

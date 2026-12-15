@@ -138,7 +138,7 @@ pub fn draw(
         }
     }
 
-    let footer = Footer::new(state.client.page, colors)
+    let footer = Footer::new(state.client.page, colors, &state.client.keymap)
         .sample_rate(state.daemon.now_playing.sample_rate)
         .repeat_mode(state.client.settings_state.repeat_mode)
         .notification(state.client.notification.as_ref());

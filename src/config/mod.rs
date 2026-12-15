@@ -35,6 +35,7 @@ pub const KNOWN_CONFIG_KEYS: &[&str] = &[
     "Volume",
     "MusicFolderId",
     "MusicFolderChosen",
+    "keys",
 ];
 
 /// A command run to obtain the password: a shell string or an argv array.
@@ -46,6 +47,21 @@ pub enum PasswordEval {
     /// Direct exec of `[program, args...]`; no shell involved.
     Argv(Vec<String>),
 }
+
+/// One `[keys]` entry: a key string or a list of key strings.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum KeyValue {
+    /// A single key, for example `"l"`.
+    One(String),
+    /// Several keys for one action, for example `["l", "ctrl+n"]`.
+    Many(Vec<String>),
+    /// Any other TOML value; kept so the file loads, then warned about and ignored.
+    Other(toml::Value),
+}
+
+/// The `[keys]` table: action name to key string(s).
+pub type KeysConfig = std::collections::BTreeMap<String, KeyValue>;
 
 /// User configuration, persisted as TOML at the path from [`paths::config_file`].
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -154,6 +170,10 @@ pub struct Config {
     /// to the server's first (default) library rather than all libraries.
     #[serde(rename = "MusicFolderChosen", default)]
     pub music_folder_chosen: bool,
+
+    /// Key bindings from the `[keys]` table; empty means every default.
+    #[serde(rename = "keys", default, skip_serializing_if = "KeysConfig::is_empty")]
+    pub keys: KeysConfig,
 }
 
 // Serialization mirror of Config; same independent TOML setting keys.
@@ -203,6 +223,9 @@ struct ConfigOnDisk<'a> {
         skip_serializing_if = "std::ops::Not::not"
     )]
     music_folder_chosen: bool,
+    // Last: TOML needs tables after every plain value.
+    #[serde(rename = "keys", skip_serializing_if = "KeysConfig::is_empty")]
+    keys: &'a KeysConfig,
 }
 
 // Serializes the revealed secret. Replaces a serialize_with fn whose
@@ -246,6 +269,7 @@ impl Config {
             volume: self.volume,
             music_folder_id: self.music_folder_id,
             music_folder_chosen: self.music_folder_chosen,
+            keys: &self.keys,
         }
     }
 }
@@ -378,6 +402,7 @@ impl Default for Config {
             volume: Self::default_volume(),
             music_folder_id: None,
             music_folder_chosen: false,
+            keys: KeysConfig::new(),
             password_eval: None,
             password_keyring: false,
         }
