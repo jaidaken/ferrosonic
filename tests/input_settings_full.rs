@@ -65,7 +65,7 @@ async fn down_stops_at_max_field() {
             .await
             .settings_state
             .selected_field,
-        9
+        11
     );
 }
 
@@ -285,11 +285,11 @@ async fn auto_continue_field_six_toggles() {
 
 #[tokio::test]
 #[serial]
-async fn daemon_enabled_field_eight_toggles() {
+async fn daemon_enabled_field_ten_toggles() {
     let mut fx = build_app().await;
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.selected_field = 8;
+        cs.settings_state.selected_field = 10;
         cs.settings_state.daemon_enabled = false;
     }
     fx.app.handle_key(key(KeyCode::Right)).await.unwrap();

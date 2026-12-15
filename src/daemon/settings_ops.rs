@@ -246,6 +246,30 @@ impl DaemonCore {
         Ok(())
     }
 
+    /// Persist the replay gain mode and preamp (clamped to -15..=15 dB), apply
+    /// them to the running mpv, and broadcast the config change.
+    ///
+    /// # Errors
+    /// Returns an `Error` if persisting the config fails.
+    pub async fn set_replay_gain(
+        self: &Arc<Self>,
+        mode: crate::config::ReplayGainMode,
+        preamp_db: i8,
+    ) -> Result<(), Error> {
+        let preamp = crate::config::clamp_replay_gain_preamp(preamp_db);
+        {
+            let mut state = self.state.write().await;
+            state.config.replay_gain = mode;
+            state.config.replay_gain_preamp = preamp;
+            state.config.save_default().map_err(Error::Config)?;
+        }
+        if let Err(e) = self.mpv.lock().await.set_replay_gain(mode, preamp).await {
+            warn!("Could not apply ReplayGain to mpv: {e}");
+        }
+        self.emit_config_changed().await;
+        Ok(())
+    }
+
     /// Persist the cava size, clamped to 10-80 rows.
     ///
     /// # Errors

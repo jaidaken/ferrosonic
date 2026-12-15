@@ -160,6 +160,13 @@ pub enum DaemonRequest {
     SetCavaEnabled(bool),
     /// Set the cava visualizer height in rows.
     SetCavaSize(u8),
+    /// Set the replay gain mode and the preamp in dB (clamped to -15..=15).
+    SetReplayGain {
+        /// Which replay gain tag mpv applies.
+        mode: crate::config::ReplayGainMode,
+        /// Gain added on top of the replay gain adjustment, in dB.
+        preamp_db: i8,
+    },
     /// Takes effect on the next TUI launch; the running daemon is unaffected.
     SetDaemonEnabled(bool),
     /// Enable or disable auto-continue past the end of the queue.

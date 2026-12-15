@@ -41,6 +41,15 @@ fn arb_request() -> impl Strategy<Value = DaemonRequest> {
         any::<String>().prop_map(DaemonRequest::LoadPlaylist),
         any::<bool>().prop_map(DaemonRequest::SetCavaEnabled),
         any::<u8>().prop_map(DaemonRequest::SetCavaSize),
+        (
+            prop_oneof![
+                Just(ferrosonic::config::ReplayGainMode::Off),
+                Just(ferrosonic::config::ReplayGainMode::Track),
+                Just(ferrosonic::config::ReplayGainMode::Album),
+            ],
+            any::<i8>()
+        )
+            .prop_map(|(mode, preamp_db)| DaemonRequest::SetReplayGain { mode, preamp_db }),
         any::<bool>().prop_map(DaemonRequest::SetDaemonEnabled),
         any::<bool>().prop_map(DaemonRequest::SetAutoContinue),
         any::<bool>().prop_map(DaemonRequest::SetCoverArtEnabled),

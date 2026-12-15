@@ -127,6 +127,8 @@ CoverArt = false
 CoverArtSize = 16
 Scrobble = true
 Notifications = true
+ReplayGain = "Off"
+ReplayGainPreamp = 0
 ```
 
 | Field | Description |
@@ -147,6 +149,8 @@ Notifications = true
 | `CoverArtSize` | Cover art pane width in columns (default 16) |
 | `Scrobble` | Report plays to the server, default `true` (classic `scrobble` + OpenSubsonic `reportPlayback`) |
 | `Notifications` | Desktop track-change notifications with cover art, default `true` |
+| `ReplayGain` | Loudness normalisation from the file's ReplayGain tags: `"Off"` (default, bit-perfect), `"Track"` or `"Album"`. Changes apply at once. Clipping stays prevented. |
+| `ReplayGainPreamp` | Extra gain in dB on top of ReplayGain (-15 to 15, default 0) |
 
 Logs are written to `~/.config/ferrosonic/ferrosonic.log` (TUI) and `~/.config/ferrosonic/ferrosonicd.log` (daemon). The queue is persisted to `~/.config/ferrosonic/queue.json` so it survives daemon restarts.
 

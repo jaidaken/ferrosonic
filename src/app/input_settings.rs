@@ -14,11 +14,13 @@ enum SettingChange {
     Repeat,
     AutoContinue,
     Scrobble,
+    ReplayGain,
+    ReplayGainPreamp,
     Daemon,
     Notifications,
 }
 
-const SETTINGS_FIELD_COUNT: usize = 10;
+const SETTINGS_FIELD_COUNT: usize = 12;
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -72,6 +74,8 @@ impl App {
             repeat_mode,
             auto_continue,
             scrobble,
+            replay_gain,
+            replay_gain_preamp,
             daemon_enabled,
             notifications,
             gradient,
@@ -93,6 +97,8 @@ impl App {
                 s.repeat_mode,
                 s.auto_continue,
                 s.scrobble,
+                s.replay_gain,
+                s.replay_gain_preamp,
                 s.daemon_enabled,
                 s.notifications,
                 s.current_theme().cava_gradient.clone(),
@@ -108,6 +114,12 @@ impl App {
             SettingChange::Repeat => DaemonRequest::SetRepeatMode(repeat_mode),
             SettingChange::AutoContinue => DaemonRequest::SetAutoContinue(auto_continue),
             SettingChange::Scrobble => DaemonRequest::SetScrobble(scrobble),
+            SettingChange::ReplayGain | SettingChange::ReplayGainPreamp => {
+                DaemonRequest::SetReplayGain {
+                    mode: replay_gain,
+                    preamp_db: replay_gain_preamp,
+                }
+            }
             SettingChange::Daemon => DaemonRequest::SetDaemonEnabled(daemon_enabled),
             SettingChange::Notifications => DaemonRequest::SetNotifications(notifications),
         };
@@ -150,6 +162,8 @@ impl App {
             | SettingChange::Repeat
             | SettingChange::AutoContinue
             | SettingChange::Scrobble
+            | SettingChange::ReplayGain
+            | SettingChange::ReplayGainPreamp
             | SettingChange::Daemon
             | SettingChange::Notifications => {}
         }
@@ -227,10 +241,30 @@ fn adjust_setting(
             Some(SettingChange::Scrobble)
         }
         8 => {
+            s.replay_gain = if step < 0 {
+                s.replay_gain.cycle_back()
+            } else {
+                s.replay_gain.cycle()
+            };
+            Some(SettingChange::ReplayGain)
+        }
+        9 => {
+            let new = crate::config::clamp_replay_gain_preamp(
+                s.replay_gain_preamp
+                    .saturating_add(i8::try_from(step).unwrap_or(0)),
+            );
+            if new == s.replay_gain_preamp {
+                None
+            } else {
+                s.replay_gain_preamp = new;
+                Some(SettingChange::ReplayGainPreamp)
+            }
+        }
+        10 => {
             s.daemon_enabled = !s.daemon_enabled;
             Some(SettingChange::Daemon)
         }
-        9 => {
+        11 => {
             s.notifications = !s.notifications;
             Some(SettingChange::Notifications)
         }
@@ -248,6 +282,10 @@ fn change_message(s: &crate::app::state::SettingsState, change: SettingChange) -
         SettingChange::Repeat => format!("Repeat: {}", s.repeat_mode.label()),
         SettingChange::AutoContinue => format!("Auto-continue: {}", on_off(s.auto_continue)),
         SettingChange::Scrobble => format!("Scrobble: {}", on_off(s.scrobble)),
+        SettingChange::ReplayGain => format!("ReplayGain: {}", s.replay_gain.label()),
+        SettingChange::ReplayGainPreamp => {
+            format!("ReplayGain Preamp: {:+} dB", s.replay_gain_preamp)
+        }
         SettingChange::Daemon => format!("Daemon: {} (restart to apply)", on_off(s.daemon_enabled)),
         SettingChange::Notifications => format!("Notifications: {}", on_off(s.notifications)),
     }

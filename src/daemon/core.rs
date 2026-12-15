@@ -317,7 +317,12 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if the underlying operation fails.
     pub async fn start_mpv(&self) -> Result<(), Error> {
+        let (mode, preamp) = {
+            let state = self.state.read().await;
+            (state.config.replay_gain, state.config.replay_gain_preamp)
+        };
         let mut mpv = self.mpv.lock().await;
+        mpv.set_replay_gain(mode, preamp).await?;
         mpv.start().await.map_err(Into::into)
     }
 

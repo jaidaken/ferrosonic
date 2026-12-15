@@ -68,6 +68,8 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
     .to_string();
     let auto_val = if settings.auto_continue { "On" } else { "Off" }.to_string();
     let scrobble_val = if settings.scrobble { "On" } else { "Off" }.to_string();
+    let replay_gain_val = settings.replay_gain.label().to_string();
+    let replay_gain_preamp_val = format!("{:+} dB", settings.replay_gain_preamp);
     let daemon_val = if settings.daemon_enabled { "On" } else { "Off" }.to_string();
     let notifications_val = if settings.notifications { "On" } else { "Off" }.to_string();
 
@@ -122,17 +124,27 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
             value: scrobble_val,
             idx: 7,
         },
+        Item::Row {
+            label: "ReplayGain",
+            value: replay_gain_val,
+            idx: 8,
+        },
+        Item::Row {
+            label: "ReplayGain Preamp",
+            value: replay_gain_preamp_val,
+            idx: 9,
+        },
         Item::Gap,
         Item::Heading("System"),
         Item::Row {
             label: "Daemon",
             value: daemon_val,
-            idx: 8,
+            idx: 10,
         },
         Item::Row {
             label: "Notifications",
             value: notifications_val,
-            idx: 9,
+            idx: 11,
         },
     ];
 
@@ -177,7 +189,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
 }
 
 /// Help-line text for the selected settings field. Indices MUST track the
-/// `Item::Row { idx }` order in `render`: 7 Scrobble, 8 Daemon, 9 Notifications.
+/// `Item::Row { idx }` order in `render`: 7 Scrobble, 8 gain mode, 9 gain preamp, 10 Daemon, 11 Notifications.
 // Each setting's cava-ok/not-installed cases kept adjacent; merging would split setting 2.
 #[allow(clippy::match_same_arms)]
 const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
@@ -192,8 +204,10 @@ const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
         5 => "← → or Enter to cycle repeat mode (off / one / all)",
         6 => "← → or Enter to toggle auto-continue (random songs when queue ends)",
         7 => "← → or Enter to toggle scrobbling (report plays to the server)",
-        8 => "← → or Enter to toggle background daemon (takes effect on next launch)",
-        9 => "← → or Enter to toggle desktop notifications on track change",
+        8 => "← → or Enter to cycle ReplayGain (off / track / album); on is not bit-perfect",
+        9 => "← → to adjust the ReplayGain preamp (-15 to +15 dB, step 1)",
+        10 => "← → or Enter to toggle background daemon (takes effect on next launch)",
+        11 => "← → or Enter to toggle desktop notifications on track change",
         _ => "",
     }
 }
@@ -267,15 +281,23 @@ mod tests {
             "idx 7 is Scrobble, not the daemon row"
         );
         assert!(
-            settings_help_text(8, true).contains("daemon"),
-            "idx 8 is Daemon"
+            settings_help_text(8, true).contains("ReplayGain (off"),
+            "idx 8 is ReplayGain"
         );
         assert!(
-            settings_help_text(9, true).contains("notifications"),
-            "idx 9 is Desktop Notifications"
+            settings_help_text(9, true).contains("preamp"),
+            "idx 9 is the ReplayGain preamp"
+        );
+        assert!(
+            settings_help_text(10, true).contains("daemon"),
+            "idx 10 is Daemon"
+        );
+        assert!(
+            settings_help_text(11, true).contains("notifications"),
+            "idx 11 is Desktop Notifications"
         );
         assert_eq!(
-            settings_help_text(10, true),
+            settings_help_text(12, true),
             "",
             "no field beyond Notifications"
         );

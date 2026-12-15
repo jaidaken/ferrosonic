@@ -198,6 +198,10 @@ pub struct SettingsState {
     pub auto_continue: bool,
     /// Repeat mode for the queue. Cycled by `r` globally.
     pub repeat_mode: crate::config::RepeatMode,
+    /// Replay gain mode applied by mpv.
+    pub replay_gain: crate::config::ReplayGainMode,
+    /// Replay gain preamp in dB.
+    pub replay_gain_preamp: i8,
     /// Show cover art in the now-playing section.
     pub cover_art: bool,
     /// Total now-playing height (rows) when art is visible.
@@ -219,6 +223,8 @@ impl Default for SettingsState {
             daemon_enabled: true,
             auto_continue: false,
             repeat_mode: crate::config::RepeatMode::Off,
+            replay_gain: crate::config::ReplayGainMode::Off,
+            replay_gain_preamp: 0,
             cover_art: false,
             cover_art_size: 16,
             scrobble: true,

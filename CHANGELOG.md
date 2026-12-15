@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **ReplayGain.** Settings has two new rows, "ReplayGain" (off / track /
+  album, default off) and "ReplayGain Preamp" (-15 to +15 dB). They map to the
+  config keys `ReplayGain` and `ReplayGainPreamp` and set mpv's
+  `replaygain`, `replaygain-preamp` and `replaygain-clip`, at launch and
+  live, so a change needs no restart and also reaches a running daemon.
+  Clipping stays prevented: mpv lowers the gain so the tagged peak stays at or
+  below full scale. ferrosonic streams the original file (`format=raw`), so
+  mpv reads the ReplayGain tags from the stream itself. Any gain change
+  leaves bit-perfect output, so it is off by default.
+
 ### Changed
 
 - **All D-Bus code runs on zbus 6.** MPRIS (`mpris-server` 0.11), desktop
