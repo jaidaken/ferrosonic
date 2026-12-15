@@ -28,8 +28,7 @@ mod linux {
     use tempfile::NamedTempFile;
     use tokio::sync::{Mutex, OnceCell};
     use tracing::debug;
-    use zbus::zvariant::Value;
-    use zbus::{proxy, Connection};
+    use zbus::{proxy, Connection, Variant};
 
     #[proxy(
         interface = "org.freedesktop.Notifications",
@@ -47,7 +46,7 @@ mod linux {
             summary: &str,
             body: &str,
             actions: &[&str],
-            hints: HashMap<&str, &Value<'_>>,
+            hints: HashMap<&str, &Variant<'_>>,
             expire_timeout: i32,
         ) -> zbus::Result<u32>;
     }
@@ -144,8 +143,8 @@ mod linux {
                 Some(bytes) => self.cover_uri(bytes).await,
                 None => None,
             };
-            let uri_val = uri.as_deref().map(Value::from);
-            let mut hints: HashMap<&str, &Value<'_>> = HashMap::new();
+            let uri_val = uri.as_deref().map(Variant::from);
+            let mut hints: HashMap<&str, &Variant<'_>> = HashMap::new();
             if let Some(v) = &uri_val {
                 hints.insert("image-path", v);
             }

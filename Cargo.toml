@@ -35,9 +35,9 @@ toml = "0.8"
 thiserror = "2"
 anyhow = "1"
 
-# D-Bus / MPRIS
-zbus = "5"
-mpris-server = "0.8"
+# D-Bus / MPRIS. zbus runs on tokio: no async-io executor threads.
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+mpris-server = "0.11"
 
 # Unix utilities
 libc = "0.2"
@@ -50,12 +50,6 @@ md5 = "0.7"
 rand = "0.8"
 # Secret newtype: explicit drop-zeroize on the boxed password bytes.
 zeroize = { version = "1.8", features = ["derive"] }
-# OS keychain credential storage. Default `v1` feature maps to the
-# zbus secret-service store on Linux (pure-Rust D-Bus + RustCrypto, no
-# libdbus C dep so the musl static release binary is preserved) and the
-# apple-native Keychain on macOS. The Windows store is target-gated and
-# never compiles on the Linux/macOS fleet.
-keyring = "4"
 strum = "0.26"
 strum_macros = "0.26"
 
@@ -88,13 +82,15 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # bundled chafa wrapper doesn't expose dither / work-factor knobs).
 libloading = "0.8"
 
-# Live tokio runtime introspection (opt-in via --features console). Heavyweight
-# transitive deps (tonic+prost); gated so non-debug builds pay nothing.
-console-subscriber = { version = "0.4", optional = true }
+# OS keychain on Linux/BSD: Secret Service over pure-Rust D-Bus + RustCrypto,
+# no libdbus/openssl C dep, so the musl static release binary is preserved.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
 
-[features]
-default = []
-console = ["dep:console-subscriber"]
+# OS keychain on macOS: Keychain Services.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring-core = "1"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [dev-dependencies]
 # Async HTTP fakes for Subsonic API. Records request bodies for

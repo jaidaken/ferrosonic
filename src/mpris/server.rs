@@ -35,10 +35,9 @@ pub struct MprisPlayer {
     daemon_state: SharedDaemonState,
     client_state: SharedClientState,
     client: Arc<dyn DaemonClient>,
-    /// Handle to the tokio runtime captured at construction. zbus invokes
-    /// these handlers on its own async-io executor, where `tokio::spawn`
-    /// panics with "no reactor"; spawning through this handle runs the
-    /// daemon request (which needs tokio I/O) on a real tokio worker.
+    /// Handle to the tokio runtime captured at construction. A handler may be
+    /// polled off that runtime, where `tokio::spawn` panics with "no reactor";
+    /// spawning through this handle runs the daemon request on a tokio worker.
     rt: tokio::runtime::Handle,
     /// Cover art mirrored to a local file, the only art URL MPRIS publishes:
     /// the TUI holds no password to sign a server URL, and a signed URL would
@@ -331,8 +330,8 @@ impl PlayerInterface for MprisPlayer {
                 metadata.set_disc_number(Some(disc));
             }
 
-            // Cache read only: the fetch runs in `update_mpris_properties` on the
-            // tokio runtime, since zbus's executor has no reactor for daemon I/O.
+            // Cache read only: `update_mpris_properties` does the fetch, so a
+            // D-Bus property read never waits on the server.
             if let Some(cover_id) = cover_id {
                 if let Some(file_url) = self.cached_cover_uri(&cover_id).await {
                     metadata.set_art_url(Some(file_url));

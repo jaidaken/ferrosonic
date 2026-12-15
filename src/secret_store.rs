@@ -1,4 +1,4 @@
-//! OS keychain credential storage: Secret Service on Linux, Keychain on macOS.
+//! OS keychain credential storage: Secret Service on Linux/BSD, Keychain on macOS.
 
 use std::fmt;
 use std::sync::{Arc, RwLock};
@@ -51,49 +51,194 @@ pub trait KeyStore: Send + Sync {
     fn delete(&self, account: &str) -> KeyStoreResult<()>;
 }
 
-/// The real OS keychain via the `keyring` crate.
-struct SystemKeyStore;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod system {
+    //! Secret Service keychain, item-compatible with keyring 4's store.
 
-impl SystemKeyStore {
-    fn entry(account: &str) -> KeyStoreResult<keyring::Entry> {
-        keyring::Entry::new(SERVICE, account).map_err(map_err)
+    use std::collections::HashMap;
+    use std::future::Future;
+
+    use secret_service::{EncryptionType, Item, SecretService};
+
+    use super::{KeyStore, KeyStoreError, KeyStoreResult, Secret, SERVICE};
+
+    const CONTENT_TYPE: &str = "application/octet-stream";
+
+    /// The Secret Service keychain, reached over the session bus.
+    pub(super) struct SystemKeyStore;
+
+    /// Lookup attributes of an account's item, identical to what keyring 4
+    /// wrote (no `target`), so credentials stored by 0.7.1 stay reachable.
+    pub(super) fn attributes(account: &str) -> HashMap<&str, &str> {
+        HashMap::from([("service", SERVICE), ("username", account)])
     }
-}
 
-impl KeyStore for SystemKeyStore {
-    fn get(&self, account: &str) -> KeyStoreResult<Option<Secret>> {
-        match Self::entry(account)?.get_secret() {
-            Ok(bytes) => Ok(Some(Secret::from_bytes(bytes))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(map_err(e)),
+    /// Item label shown in keychain UIs, in keyring 4's format.
+    pub(super) fn label(account: &str) -> String {
+        format!("keyring:{account}@{SERVICE}")
+    }
+
+    fn backend(e: impl std::fmt::Display) -> KeyStoreError {
+        KeyStoreError::Backend(e.to_string())
+    }
+
+    /// Connect, then run `op` to completion on a thread of its own: callers
+    /// are sync fns on tokio workers, where zbus cannot be driven in place.
+    fn with_service<T, F>(op: impl FnOnce(SecretService<'static>) -> F + Send) -> KeyStoreResult<T>
+    where
+        T: Send,
+        F: Future<Output = KeyStoreResult<T>>,
+    {
+        let worker = || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(backend)?;
+            rt.block_on(async {
+                let ss = SecretService::connect(EncryptionType::Dh)
+                    .await
+                    .map_err(|e| KeyStoreError::Unavailable(e.to_string()))?;
+                op(ss).await
+            })
+        };
+        std::thread::scope(|s| s.spawn(worker).join())
+            .unwrap_or_else(|_| Err(backend("keychain worker panicked")))
+    }
+
+    /// The single item filed for `account` in any collection, unlocked.
+    async fn find<'a>(
+        ss: &'a SecretService<'_>,
+        account: &str,
+    ) -> KeyStoreResult<Option<Item<'a>>> {
+        let found = ss
+            .search_items(attributes(account))
+            .await
+            .map_err(backend)?;
+        if !found.locked.is_empty() {
+            let locked: Vec<&Item<'_>> = found.locked.iter().collect();
+            ss.unlock_all(&locked).await.map_err(backend)?;
+        }
+        let mut items: Vec<Item<'a>> = found.unlocked.into_iter().chain(found.locked).collect();
+        match items.len() {
+            0 | 1 => Ok(items.pop()),
+            n => Err(backend(format!("{n} keychain items match {account}"))),
         }
     }
 
-    fn set(&self, account: &str, secret: &Secret) -> KeyStoreResult<()> {
-        Self::entry(account)?
-            .set_secret(secret.reveal_bytes())
-            .map_err(map_err)
-    }
+    impl KeyStore for SystemKeyStore {
+        fn get(&self, account: &str) -> KeyStoreResult<Option<Secret>> {
+            with_service(|ss| async move {
+                match find(&ss, account).await? {
+                    Some(item) => {
+                        let bytes = item.get_secret().await.map_err(backend)?;
+                        Ok(Some(Secret::from_bytes(bytes)))
+                    }
+                    None => Ok(None),
+                }
+            })
+        }
 
-    fn delete(&self, account: &str) -> KeyStoreResult<()> {
-        match Self::entry(account)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(map_err(e)),
+        fn set(&self, account: &str, secret: &Secret) -> KeyStoreResult<()> {
+            with_service(|ss| async move {
+                if let Some(item) = find(&ss, account).await? {
+                    return item
+                        .set_secret(secret.reveal_bytes(), CONTENT_TYPE)
+                        .await
+                        .map_err(backend);
+                }
+                let collection = ss.get_default_collection().await.map_err(backend)?;
+                if collection.is_locked().await.map_err(backend)? {
+                    collection.unlock().await.map_err(backend)?;
+                }
+                collection
+                    .create_item(
+                        &label(account),
+                        attributes(account),
+                        secret.reveal_bytes(),
+                        true,
+                        CONTENT_TYPE,
+                    )
+                    .await
+                    .map_err(backend)?;
+                Ok(())
+            })
+        }
+
+        fn delete(&self, account: &str) -> KeyStoreResult<()> {
+            with_service(|ss| async move {
+                match find(&ss, account).await? {
+                    Some(item) => item.delete().await.map_err(backend),
+                    None => Ok(()),
+                }
+            })
         }
     }
 }
 
-/// Map a keyring error to availability vs operational failure. A missing
-/// backend or unsupported store means fall through to the next source; any
-/// other failure is a real backend error worth surfacing.
-fn map_err(e: keyring::Error) -> KeyStoreError {
-    match e {
-        keyring::Error::NoDefaultStore | keyring::Error::NotSupportedByStore(_) => {
-            KeyStoreError::Unavailable(e.to_string())
+#[cfg(target_os = "macos")]
+mod system {
+    //! Keychain Services via keyring-core's apple-native store.
+
+    use std::sync::LazyLock;
+
+    use keyring_core::{Entry, Error};
+
+    use super::{KeyStore, KeyStoreError, KeyStoreResult, Secret, SERVICE};
+
+    /// The macOS login keychain.
+    pub(super) struct SystemKeyStore;
+
+    /// One-time install of the login keychain as keyring-core's default store.
+    static STORE: LazyLock<Result<(), String>> = LazyLock::new(|| {
+        let store =
+            apple_native_keyring_store::keychain::Store::new().map_err(|e| e.to_string())?;
+        keyring_core::set_default_store(store);
+        Ok(())
+    });
+
+    fn entry(account: &str) -> KeyStoreResult<Entry> {
+        if let Err(e) = STORE.as_ref() {
+            return Err(KeyStoreError::Unavailable(e.clone()));
         }
-        other => KeyStoreError::Backend(other.to_string()),
+        Entry::new(SERVICE, account).map_err(map_err)
+    }
+
+    /// A missing or unsupported store means fall through to the next source;
+    /// any other failure is a real backend error worth surfacing.
+    fn map_err(e: Error) -> KeyStoreError {
+        match e {
+            Error::NoDefaultStore | Error::NotSupportedByStore(_) => {
+                KeyStoreError::Unavailable(e.to_string())
+            }
+            other => KeyStoreError::Backend(other.to_string()),
+        }
+    }
+
+    impl KeyStore for SystemKeyStore {
+        fn get(&self, account: &str) -> KeyStoreResult<Option<Secret>> {
+            match entry(account)?.get_secret() {
+                Ok(bytes) => Ok(Some(Secret::from_bytes(bytes))),
+                Err(Error::NoEntry) => Ok(None),
+                Err(e) => Err(map_err(e)),
+            }
+        }
+
+        fn set(&self, account: &str, secret: &Secret) -> KeyStoreResult<()> {
+            entry(account)?
+                .set_secret(secret.reveal_bytes())
+                .map_err(map_err)
+        }
+
+        fn delete(&self, account: &str) -> KeyStoreResult<()> {
+            match entry(account)?.delete_credential() {
+                Ok(()) | Err(Error::NoEntry) => Ok(()),
+                Err(e) => Err(map_err(e)),
+            }
+        }
     }
 }
+
+use system::SystemKeyStore;
 
 /// Test-only override; `None` selects the real OS keychain.
 static OVERRIDE: RwLock<Option<Arc<dyn KeyStore>>> = RwLock::new(None);
@@ -240,6 +385,91 @@ pub fn clear_test_store() {
 mod tests {
     use super::*;
     use serial_test::serial;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    mod secret_service_items {
+        use std::collections::HashMap;
+
+        use secret_service::{EncryptionType, SecretService};
+
+        use super::super::system::{attributes, label, SystemKeyStore};
+        use super::super::{account, KeyStore, Secret};
+
+        #[test]
+        fn item_attributes_equal_the_map_keyring_4_wrote() {
+            let acct = account("https://nav.example", "alice");
+            assert_eq!(
+                attributes(&acct),
+                HashMap::from([
+                    ("service", "ferrosonic"),
+                    ("username", "alice@https://nav.example"),
+                ])
+            );
+        }
+
+        #[test]
+        fn item_label_equals_the_label_keyring_4_wrote() {
+            assert_eq!(
+                label("alice@https://nav.example"),
+                "keyring:alice@https://nav.example@ferrosonic"
+            );
+        }
+
+        type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+        /// Seed (or count) items by the literal keyring 4 attributes, bypassing `attributes`.
+        fn legacy_items(acct: &str, seed: Option<&[u8]>) -> TestResult<usize> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async {
+                let legacy = HashMap::from([("service", "ferrosonic"), ("username", acct)]);
+                let ss = SecretService::connect(EncryptionType::Dh).await?;
+                if let Some(secret) = seed {
+                    ss.get_default_collection()
+                        .await?
+                        .create_item(
+                            &format!("keyring:{acct}@ferrosonic"),
+                            legacy.clone(),
+                            secret,
+                            true,
+                            "application/octet-stream",
+                        )
+                        .await?;
+                }
+                let found = ss.search_items(legacy).await?;
+                Ok(found.unlocked.len() + found.locked.len())
+            })
+        }
+
+        #[test]
+        #[ignore = "writes to the live Secret Service; run by hand with --ignored"]
+        fn item_stored_by_keyring_4_is_found_replaced_and_deleted() -> TestResult<()> {
+            let acct = format!(
+                "legacy-proof-{}@https://ferrosonic.invalid",
+                std::process::id()
+            );
+            assert_eq!(legacy_items(&acct, Some(b"old-secret"))?, 1);
+
+            let got = SystemKeyStore.get(&acct)?;
+            assert_eq!(got.as_ref().map(Secret::reveal), Some("old-secret"));
+
+            SystemKeyStore.set(&acct, &Secret::from("new-secret"))?;
+            assert_eq!(
+                legacy_items(&acct, None)?,
+                1,
+                "replace must not add an item"
+            );
+            let got = SystemKeyStore.get(&acct)?;
+            assert_eq!(got.as_ref().map(Secret::reveal), Some("new-secret"));
+
+            SystemKeyStore.delete(&acct)?;
+            assert_eq!(legacy_items(&acct, None)?, 0);
+            assert!(SystemKeyStore.get(&acct)?.is_none());
+            SystemKeyStore.delete(&acct)?;
+            Ok(())
+        }
+    }
 
     #[test]
     fn account_key_is_username_at_base_url() {
