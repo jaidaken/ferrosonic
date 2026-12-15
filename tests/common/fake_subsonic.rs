@@ -249,6 +249,14 @@ impl FakeSubsonic {
             .await;
     }
 
+    pub async fn expect_set_rating(&self) {
+        Mock::given(method("GET"))
+            .and(path("/rest/setRating"))
+            .respond_with(ok_body(json!({})))
+            .mount(&self.server)
+            .await;
+    }
+
     pub async fn expect_unstar(&self) {
         Mock::given(method("GET"))
             .and(path("/rest/unstar"))

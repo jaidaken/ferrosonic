@@ -66,6 +66,7 @@ async fn queue_page_down_advances_selected() {
                 starred: None,
                 sampling_rate: None,
                 radio_stream_url: None,
+                user_rating: None,
             });
         }
     }

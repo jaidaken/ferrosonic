@@ -15,6 +15,15 @@ pub use crate::app::page_state::{
     SongsState,
 };
 
+/// Which song the next digit key rates, after the rating prefix key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RatingTarget {
+    /// The song under the cursor.
+    Selected,
+    /// The song now playing.
+    Playing,
+}
+
 /// Top-level TUI page selected via the header tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Page {
@@ -143,6 +152,45 @@ impl AppState<'_> {
     #[must_use]
     pub fn current_song(&self) -> Option<&Child> {
         self.daemon.current_song()
+    }
+
+    /// Song under the cursor on the active page, if the page has one.
+    #[must_use]
+    pub fn highlighted_song(&self) -> Option<Child> {
+        use crate::ui::pages::library::{build_tree_items, TreeItem};
+        let c = &*self.client;
+        match c.page {
+            Page::Queue => c
+                .queue_state
+                .selected
+                .and_then(|i| self.daemon.queue.get(i))
+                .cloned(),
+            Page::QuickPlay => c
+                .songs
+                .selected_index
+                .and_then(|i| self.songs_list().get(i))
+                .cloned(),
+            Page::Playlists if c.playlists.focus == 1 => c
+                .playlists
+                .selected_song
+                .and_then(|i| c.playlists.songs.get(i))
+                .cloned(),
+            Page::Library if c.artists.focus == 1 => c
+                .artists
+                .selected_song
+                .and_then(|i| c.artists.songs.get(i))
+                .cloned(),
+            Page::Library if c.artists.search_results.is_some() && !c.artists.filter.is_empty() => {
+                c.artists
+                    .selected_index
+                    .and_then(|i| build_tree_items(self).into_iter().nth(i))
+                    .and_then(|item| match item {
+                        TreeItem::Song { song } => Some(song),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        }
     }
 
     /// Song list backing the Quick Play page's active selection.

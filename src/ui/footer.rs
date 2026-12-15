@@ -70,6 +70,7 @@ impl<'a> Footer<'a> {
         ];
         if matches!(self.page, Page::Server | Page::Settings) {
             v.push(("n".into(), "Star playing".into()));
+            v.push(("N".into(), "Rate playing".into()));
         }
         v
     }
@@ -81,6 +82,7 @@ impl<'a> Footer<'a> {
                 s("n", "Star playing"),
                 s("m", "Star selected"),
                 s("Enter", "Play"),
+                s("N/*", "Rate playing/selected"),
             ],
             Page::Library => vec![
                 s("n", "Star playing"),
@@ -94,6 +96,7 @@ impl<'a> Footer<'a> {
                 s("i", "Add next"),
                 s("t", "Shuffle"),
                 s("Enter", "Play"),
+                s("N/*", "Rate playing/selected"),
             ],
             Page::Queue => vec![
                 s("n", "Star playing"),
@@ -104,6 +107,7 @@ impl<'a> Footer<'a> {
                 s("s", "Save playlist"),
                 s("c", "Clear history"),
                 s("Enter", "Play"),
+                s("N/*", "Rate playing/selected"),
             ],
             Page::Playlists => vec![
                 s("Enter", "Play"),
@@ -115,6 +119,7 @@ impl<'a> Footer<'a> {
                 s("J/K", "Reorder"),
                 s("t", "Shuffle"),
                 s("m", "Star"),
+                s("N/*", "Rate playing/selected"),
             ],
             Page::Server => vec![
                 s("Tab", "Next field"),

@@ -108,6 +108,13 @@ pub enum DaemonRequest {
     },
     /// Star or unstar the song with this ID.
     ToggleStarSong(String),
+    /// Rate the song with this ID: 1 to 5, or 0 to clear.
+    SetSongRating {
+        /// ID of the song.
+        id: String,
+        /// New rating, 0 to 5.
+        rating: u8,
+    },
     /// Fetch the albums of the artist with this ID.
     LoadArtist(String),
     /// Fetch the entire album library for the flat album-list view.
@@ -296,6 +303,13 @@ pub enum DaemonEvent {
         id: String,
         /// New star state.
         starred: bool,
+    },
+    /// Rating of one song changed; `None` means cleared.
+    SongRatingChanged {
+        /// ID of the affected song.
+        id: String,
+        /// New rating, 1 to 5.
+        rating: Option<u8>,
     },
     /// New random-songs list.
     RandomChanged(Vec<Child>),

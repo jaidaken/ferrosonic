@@ -126,6 +126,9 @@ impl DaemonClient for InProcessClient {
                     .map_err(err)?,
             )),
             DaemonRequest::ToggleStarSong(id) => ok_response(core.toggle_star_song(&id).await),
+            DaemonRequest::SetSongRating { id, rating } => {
+                ok_response(core.set_song_rating(&id, rating).await)
+            }
             DaemonRequest::LoadArtist(id) => self.handle_load_artist(&id).await,
             DaemonRequest::LoadAllAlbums => {
                 Ok(DaemonResponse::AllAlbums(core.load_all_albums().await))

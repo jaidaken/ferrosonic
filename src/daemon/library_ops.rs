@@ -8,6 +8,7 @@ use crate::daemon::core::DaemonCore;
 use crate::daemon::state::DaemonState;
 use crate::error::Error;
 use crate::ipc::protocol::DaemonEvent;
+use crate::subsonic::models::{Child, MAX_RATING};
 
 impl DaemonCore {
     /// Re-fetch starred songs and broadcast the new list; `true` when stored.
@@ -426,6 +427,47 @@ impl DaemonCore {
             self.bump_library_version();
         }
         Ok(new_starred)
+    }
+
+    /// Rate `song_id` 1 to 5, or 0 to clear; returns the stored rating.
+    ///
+    /// # Errors
+    /// Returns an `Error` if `rating` is above 5, `song_id` is a radio station, or the
+    /// server request fails.
+    pub async fn set_song_rating(
+        self: &Arc<Self>,
+        song_id: &str,
+        rating: u8,
+    ) -> Result<Option<u8>, Error> {
+        let reject = |message: &str| {
+            Err(Error::Subsonic(crate::error::SubsonicError::Api {
+                code: 0,
+                message: message.to_string(),
+            }))
+        };
+        if rating > MAX_RATING {
+            return reject("Rating must be 0 to 5");
+        }
+        if song_id.starts_with(Child::RADIO_ID_PREFIX) {
+            return reject("Radio stations cannot be rated");
+        }
+        let Some((client, _)) = self.client_and_generation().await else {
+            return reject("Subsonic client not configured");
+        };
+        if let Err(e) = client.set_rating(song_id, rating).await {
+            self.emit(DaemonEvent::Notification {
+                message: format!("Failed to rate song: {e}"),
+                is_error: true,
+            });
+            return Err(Error::Subsonic(e));
+        }
+        let stored = (rating > 0).then_some(rating);
+        self.state.write().await.set_song_rating(song_id, stored);
+        self.emit(DaemonEvent::SongRatingChanged {
+            id: song_id.to_string(),
+            rating: stored,
+        });
+        Ok(stored)
     }
 
     /// Fetch one artist's albums, cache and broadcast them, and return them.

@@ -61,6 +61,7 @@ fn song(id: &str) -> Child {
         starred: None,
         sampling_rate: None,
         radio_stream_url: None,
+        user_rating: None,
     }
 }
 

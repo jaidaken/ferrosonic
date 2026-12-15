@@ -310,6 +310,7 @@ impl PlayerInterface for MprisPlayer {
 
         if let Some(song) = current_song {
             let cover_id = song.cover_id();
+            let rating = song.mpris_rating();
             metadata.set_trackid(
                 Some(TrackId::try_from(format!("/org/mpris/MediaPlayer2/Track/{}", song.id)).ok())
                     .flatten(),
@@ -317,6 +318,7 @@ impl PlayerInterface for MprisPlayer {
             metadata.set_title(Some(song.title));
             metadata.set_artist(song.artist.map(|a| vec![a]));
             metadata.set_album(song.album);
+            metadata.set_user_rating(rating);
 
             if let Some(duration) = song.duration {
                 metadata.set_length(Some(Time::from_micros(i64::from(duration) * 1_000_000)));
@@ -479,6 +481,7 @@ fn build_metadata_for(song: &Child) -> Metadata {
     metadata.set_title(Some(song.title.clone()));
     metadata.set_artist(song.artist.clone().map(|a| vec![a]));
     metadata.set_album(song.album.clone());
+    metadata.set_user_rating(song.mpris_rating());
 
     if let Some(duration) = song.duration {
         metadata.set_length(Some(Time::from_micros(i64::from(duration) * 1_000_000)));
@@ -522,6 +525,13 @@ where
     tokio::spawn(async move {
         loop {
             match rx.recv().await {
+                Ok(DaemonEvent::SongRatingChanged { id, rating }) => {
+                    // Own mirror write: the app's event pump may not have applied this event yet.
+                    daemon_state.write().await.set_song_rating(&id, rating);
+                    if let Err(e) = update_mpris_properties(&sink, &daemon_state).await {
+                        warn!("MPRIS property update failed: {e}");
+                    }
+                }
                 Ok(DaemonEvent::NowPlayingChanged(_) | DaemonEvent::QueueChanged { .. })
                 | Err(RecvError::Lagged(_)) => {
                     if let Err(e) = update_mpris_properties(&sink, &daemon_state).await {

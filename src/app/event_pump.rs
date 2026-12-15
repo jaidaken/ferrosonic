@@ -93,6 +93,15 @@ pub async fn apply_event(
         DaemonEvent::SongStarChanged { id, starred } => {
             apply_song_star_changed(daemon_state, client_state, id, starred).await;
         }
+        DaemonEvent::SongRatingChanged { id, rating } => {
+            daemon_state.write().await.set_song_rating(&id, rating);
+            let cs = &mut *client_state.write().await;
+            for song in cs.artists.songs.iter_mut().chain(&mut cs.playlists.songs) {
+                if song.id == id {
+                    song.user_rating = rating;
+                }
+            }
+        }
         DaemonEvent::Notification { message, is_error } => {
             let mut cs = client_state.write().await;
             if is_error {

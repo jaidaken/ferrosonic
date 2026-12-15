@@ -31,6 +31,7 @@ fn snapshot() -> QueueSnapshot {
             starred: None,
             sampling_rate: None,
             radio_stream_url: None,
+            user_rating: None,
         }],
         position: Some(0),
     }

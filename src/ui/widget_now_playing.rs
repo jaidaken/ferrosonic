@@ -12,6 +12,7 @@ use ratatui::{
 
 use crate::daemon::state::NowPlaying;
 use crate::subsonic::models::Child;
+use crate::ui::styled_lines::rating_suffix;
 use crate::ui::theme::ThemeColors;
 
 /// Now-playing strip: title, artist, format info, progress bar.
@@ -144,7 +145,7 @@ impl Widget for NowPlayingWidget<'_> {
 
         let artist = song.artist.clone().unwrap_or_default();
         let album = song.album.clone().unwrap_or_default();
-        let title = song.title.clone();
+        let title = format!("{}{}", song.title, rating_suffix(song));
         let quality = fit_segments(
             &quality_row_with_volume(&build_quality_string(self.now_playing), self.volume),
             usize::from(info_area.width),

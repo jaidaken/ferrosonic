@@ -157,6 +157,7 @@ async fn right_arrow_with_songs_switches_focus_to_song_pane() {
             starred: None,
             sampling_rate: None,
             radio_stream_url: None,
+            user_rating: None,
         }];
     }
     fx.app.handle_key(key(KeyCode::Right)).await.unwrap();
