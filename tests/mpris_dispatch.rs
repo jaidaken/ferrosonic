@@ -198,8 +198,8 @@ async fn mpris_set_volume_dispatches_set_volume_request() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mpris_handler_off_tokio_runtime_does_not_panic() {
-    // Regression for #27: zbus drives handlers off the tokio runtime, where
-    // the old fire()'s tokio::spawn panicked ("there is no reactor running").
+    // Regression for #27: a handler polled off the tokio runtime, where the
+    // old fire()'s tokio::spawn panicked ("there is no reactor running").
     let (player, rec, _) = build_player();
     let player = Arc::new(player);
     let p = player.clone();

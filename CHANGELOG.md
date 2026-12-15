@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **All D-Bus code runs on zbus 6.** MPRIS (`mpris-server` 0.11), desktop
+  notifications and the Linux keychain now share one zbus, driven by tokio.
+  The Linux keychain talks to the Secret Service through the
+  `secret-service` crate and uses the same item attributes as before, so a
+  password saved by 0.7.1 is still found, replaced and deleted. macOS keeps
+  the Keychain through `keyring-core`.
+
+### Removed
+
+- **The `console` build feature.** It pulled in `console-subscriber`, whose
+  every release depends on an unmaintained crate.
+
 ### Fixed
 
 - **Closing the terminal now ends ferrosonic.** When its terminal closed, the

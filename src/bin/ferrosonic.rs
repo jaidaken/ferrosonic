@@ -71,8 +71,6 @@ fn init_logging(
             .with_ansi(false)
             .with_target(false),
     );
-    #[cfg(feature = "console")]
-    let registry = registry.with(console_subscriber::spawn());
     registry.init();
     if verbose {
         eprintln!("Logging to: {}", log_file.display());
