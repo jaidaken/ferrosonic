@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Lyrics view (#38).** `y` covers the page content with the lyrics of the
+  playing song and `y` or `Esc` closes it. Synced lyrics highlight the
+  current line and keep it centred as the song plays, honouring the
+  server's offset; plain lyrics scroll with `j` / `k` / `PgUp` / `PgDn` /
+  `Home` / `End` or the mouse wheel. On a server that advertises the
+  `songLyrics` OpenSubsonic extension (Navidrome serves `.lrc` files next
+  to the audio this way) ferrosonic asks `getLyricsBySongId`; other servers
+  get the legacy `getLyrics` by artist and title. Lyrics load once per song
+  while the view is open, off the UI thread, and the last 32 songs stay
+  cached.
+
 ### Changed
 
 - **All D-Bus code runs on zbus 6.** MPRIS (`mpris-server` 0.11), desktop

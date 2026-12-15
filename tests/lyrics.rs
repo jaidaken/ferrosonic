@@ -1,0 +1,570 @@
+//! Synced lyrics: structuredLyrics parsing, line selection, fetch path by
+//! server extension, the once-per-song fetch, and the view's render.
+
+mod common;
+
+use common::{render_styled, song, FakeSubsonic};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ferrosonic::app::client_state::ClientState;
+use ferrosonic::app::lyrics::{LyricsLoad, LyricsState, LYRICS_CACHE_CAP};
+use ferrosonic::app::state::Page;
+use ferrosonic::app::App;
+use ferrosonic::config::Config;
+use ferrosonic::daemon::DaemonState;
+use ferrosonic::subsonic::client::SubsonicClient;
+use ferrosonic::subsonic::models::{LyricLine, Lyrics};
+use serde_json::json;
+use serial_test::serial;
+use std::time::Duration;
+
+fn synced(starts: &[i32], offset: Option<i32>) -> Lyrics {
+    Lyrics {
+        lang: "eng".into(),
+        offset,
+        synced: true,
+        line: starts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| LyricLine {
+                start: Some(*s),
+                value: format!("<<{i:02}>>"),
+            })
+            .collect(),
+    }
+}
+
+fn plain(n: usize) -> Lyrics {
+    Lyrics {
+        lang: "und".into(),
+        offset: None,
+        synced: false,
+        line: (0..n)
+            .map(|i| LyricLine {
+                start: None,
+                value: format!("<<{i:02}>>"),
+            })
+            .collect(),
+    }
+}
+
+// parsing
+
+#[test]
+fn parses_synced_structured_lyrics() {
+    let l: Lyrics = serde_json::from_value(json!({
+        "displayArtist": "A", "displayTitle": "T", "lang": "eng", "offset": -100, "synced": true,
+        "line": [{"start": 0, "value": "one"}, {"start": 1500, "value": "two"}]
+    }))
+    .unwrap();
+    assert!(l.synced);
+    assert_eq!(l.offset, Some(-100));
+    assert_eq!(l.line.len(), 2);
+    assert_eq!(l.line[1].start, Some(1500));
+    assert_eq!(l.line[1].value, "two");
+}
+
+#[test]
+fn parses_unsynced_structured_lyrics_without_start() {
+    let l: Lyrics = serde_json::from_value(json!({
+        "lang": "und", "synced": false,
+        "line": [{"value": "a"}, {"value": "b"}]
+    }))
+    .unwrap();
+    assert!(!l.synced);
+    assert_eq!(l.offset, None);
+    assert!(l.line.iter().all(|x| x.start.is_none()));
+}
+
+#[test]
+fn lyrics_round_trip_through_ipc_json() {
+    let l = synced(&[0, 900], Some(50));
+    let back: Lyrics = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+    assert_eq!(back, l);
+}
+
+#[test]
+fn from_plain_keeps_lines_and_rejects_blank_text() {
+    let l = Lyrics::from_plain("a\r\nb\n\nc").unwrap();
+    assert!(!l.synced);
+    assert_eq!(
+        l.line.iter().map(|x| x.value.as_str()).collect::<Vec<_>>(),
+        ["a", "b", "", "c"]
+    );
+    assert!(Lyrics::from_plain("").is_none());
+    assert!(Lyrics::from_plain("  \n \n").is_none());
+}
+
+#[test]
+fn best_of_prefers_synced_and_skips_empty_tracks() {
+    let empty = Lyrics {
+        synced: true,
+        ..Lyrics::default()
+    };
+    let got = Lyrics::best_of(vec![empty, plain(2), synced(&[0], None)]).unwrap();
+    assert!(got.synced);
+    let got = Lyrics::best_of(vec![plain(3), plain(2)]).unwrap();
+    assert_eq!(got.line.len(), 3);
+    assert!(Lyrics::best_of(vec![Lyrics::default()]).is_none());
+    assert!(Lyrics::best_of(Vec::new()).is_none());
+}
+
+// line selection
+
+#[test]
+fn current_line_is_none_before_the_first_line() {
+    let l = synced(&[1000, 2000], None);
+    assert_eq!(l.current_line(0.0), None);
+    assert_eq!(l.current_line(0.999), None);
+}
+
+#[test]
+fn current_line_switches_exactly_at_the_start_time() {
+    let l = synced(&[1000, 2000, 3000], None);
+    assert_eq!(l.current_line(1.0), Some(0));
+    assert_eq!(l.current_line(1.999), Some(0));
+    assert_eq!(l.current_line(2.0), Some(1));
+    assert_eq!(l.current_line(99.0), Some(2));
+}
+
+#[test]
+fn positive_offset_shows_lines_sooner_negative_later() {
+    let sooner = synced(&[10_000], Some(500));
+    assert_eq!(sooner.current_line(9.4), None);
+    assert_eq!(sooner.current_line(9.5), Some(0));
+    let later = synced(&[10_000], Some(-500));
+    assert_eq!(later.current_line(10.4), None);
+    assert_eq!(later.current_line(10.5), Some(0));
+}
+
+#[test]
+fn unsynced_and_nan_positions_have_no_current_line() {
+    assert_eq!(plain(3).current_line(5.0), None);
+    assert_eq!(synced(&[0], None).current_line(f64::NAN), None);
+}
+
+// fetch path
+
+async fn client(fake: &FakeSubsonic) -> SubsonicClient {
+    SubsonicClient::new(&fake.url(), "test", &"test".into()).unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn song_lyrics_extension_selects_structured_lookup() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+    fake.expect_lyrics_by_song_id(json!([
+        {"lang": "eng", "synced": false, "line": [{"value": "plain"}]},
+        {"lang": "eng", "synced": true, "offset": 0, "line": [{"start": 5, "value": "timed"}]}
+    ]))
+    .await;
+    fake.expect_legacy_lyrics("legacy").await;
+    let got = client(&fake)
+        .await
+        .get_lyrics("s1", "Art", "Tit")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(got.synced, "the synced track wins");
+    assert_eq!(got.line[0].value, "timed");
+    assert_eq!(fake.request_count("getLyricsBySongId").await, 1);
+    assert_eq!(fake.request_count("getLyrics").await, 0);
+    let reqs = fake.received_requests().await;
+    let q = reqs
+        .iter()
+        .find(|r| r.url.path() == "/rest/getLyricsBySongId")
+        .unwrap()
+        .url
+        .query()
+        .unwrap_or_default()
+        .to_string();
+    assert!(q.contains("id=s1"), "song id sent; was {q}");
+}
+
+#[tokio::test]
+#[serial]
+async fn without_the_extension_the_legacy_lookup_sends_artist_and_title() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&["playbackReport"])
+        .await;
+    fake.expect_legacy_lyrics("first\nsecond").await;
+    fake.expect_lyrics_by_song_id(json!([])).await;
+    let got = client(&fake)
+        .await
+        .get_lyrics("s1", "Art ist", "Tit")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!got.synced);
+    assert_eq!(got.line.len(), 2);
+    assert_eq!(fake.request_count("getLyricsBySongId").await, 0);
+    let reqs = fake.received_requests().await;
+    let q = reqs
+        .iter()
+        .find(|r| r.url.path() == "/rest/getLyrics")
+        .unwrap()
+        .url
+        .query()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        q.contains("artist=Art%20ist") && q.contains("title=Tit"),
+        "artist and title sent; was {q}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_without_the_extension_call_falls_back_to_legacy() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_error("getOpenSubsonicExtensions", 70, "unknown")
+        .await;
+    fake.expect_legacy_lyrics("only text").await;
+    let got = client(&fake)
+        .await
+        .get_lyrics("s1", "A", "T")
+        .await
+        .unwrap();
+    assert_eq!(got.unwrap().line[0].value, "only text");
+}
+
+#[tokio::test]
+#[serial]
+async fn the_extension_probe_runs_once_per_client() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+    fake.expect_lyrics_by_song_id(json!([])).await;
+    let c = client(&fake).await;
+    assert!(c.get_lyrics("a", "", "").await.unwrap().is_none());
+    assert!(c.clone().get_lyrics("b", "", "").await.unwrap().is_none());
+    assert_eq!(fake.request_count("getOpenSubsonicExtensions").await, 1);
+    assert_eq!(fake.request_count("getLyricsBySongId").await, 2);
+}
+
+#[tokio::test]
+#[serial]
+async fn legacy_lookup_with_no_text_is_none() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&[]).await;
+    fake.expect_legacy_lyrics("").await;
+    assert!(client(&fake)
+        .await
+        .get_lyrics("s1", "A", "T")
+        .await
+        .unwrap()
+        .is_none());
+}
+
+// view state
+
+fn key(c: KeyCode) -> KeyEvent {
+    KeyEvent::new(c, KeyModifiers::NONE)
+}
+
+#[test]
+fn keys_open_scroll_and_close_the_view() {
+    let mut s = LyricsState::default();
+    assert!(!s.handle_key(KeyCode::Char('j')), "closed view ignores j");
+    assert!(!s.handle_key(KeyCode::Esc), "closed view ignores Esc");
+    assert!(s.handle_key(KeyCode::Char('y')));
+    assert!(s.open);
+    assert!(s.handle_key(KeyCode::Char('j')));
+    assert!(s.handle_key(KeyCode::Down));
+    assert_eq!(s.scroll, 2);
+    assert!(s.handle_key(KeyCode::Char('k')));
+    assert_eq!(s.scroll, 1);
+    assert!(s.handle_key(KeyCode::PageDown));
+    assert_eq!(s.scroll, 11);
+    assert!(s.handle_key(KeyCode::PageUp));
+    assert!(s.handle_key(KeyCode::Home));
+    assert_eq!(s.scroll, 0);
+    assert!(s.handle_key(KeyCode::Up), "scroll stops at the top");
+    assert_eq!(s.scroll, 0);
+    assert!(!s.handle_key(KeyCode::Char('p')), "other keys pass through");
+    assert!(s.handle_key(KeyCode::Esc));
+    assert!(!s.open);
+    s.open_view();
+    assert!(s.handle_key(KeyCode::Char('y')));
+    assert!(!s.open, "y closes an open view");
+}
+
+#[test]
+fn cache_evicts_the_oldest_song_and_failed_fetches_retry_on_reopen() {
+    let mut s = LyricsState::default();
+    for i in 0..=LYRICS_CACHE_CAP {
+        s.set(format!("id{i}"), LyricsLoad::Missing);
+    }
+    assert!(s.get("id0").is_none(), "oldest evicted");
+    assert!(s.get("id1").is_some());
+    assert!(s.get(&format!("id{LYRICS_CACHE_CAP}")).is_some());
+    s.set("bad".into(), LyricsLoad::Failed);
+    s.set("ok".into(), LyricsLoad::Missing);
+    s.open_view();
+    assert!(s.get("bad").is_none(), "failed fetch dropped for retry");
+    assert!(s.get("ok").is_some(), "good entries stay");
+}
+
+// app flow
+
+async fn app_on(fake: &FakeSubsonic) -> (App, tempfile::TempDir) {
+    let dir = common::tempdir();
+    std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
+    let mut config = Config::new();
+    config.daemon = false;
+    config.base_url = fake.url();
+    config.username = "test".into();
+    config.password = "test".into();
+    (App::new(config), dir)
+}
+
+async fn wait_ready(app: &App, id: &str) -> bool {
+    for _ in 0..300 {
+        if matches!(
+            app.client_state.read().await.lyrics.get(id),
+            Some(LyricsLoad::Ready(_))
+        ) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+#[tokio::test]
+#[serial]
+async fn fetch_runs_once_per_song_and_only_while_the_view_is_open() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+    fake.expect_lyrics_by_song_id(json!([
+        {"lang": "eng", "synced": true, "line": [{"start": 0, "value": "hi"}]}
+    ]))
+    .await;
+    let (app, _dir) = app_on(&fake).await;
+    app.daemon_state.write().await.now_playing.song = Some(song("s1", "One"));
+
+    app.poll_lyrics().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        fake.request_count("getLyricsBySongId").await,
+        0,
+        "view closed"
+    );
+
+    app.client_state.write().await.lyrics.open_view();
+    for _ in 0..3 {
+        app.poll_lyrics().await;
+    }
+    assert!(wait_ready(&app, "s1").await);
+    app.poll_lyrics().await;
+    assert_eq!(fake.request_count("getLyricsBySongId").await, 1);
+
+    app.daemon_state.write().await.now_playing.song = Some(song("s2", "Two"));
+    app.poll_lyrics().await;
+    assert!(wait_ready(&app, "s2").await);
+    assert_eq!(fake.request_count("getLyricsBySongId").await, 2);
+
+    app.daemon_state.write().await.now_playing.song = Some(song("s1", "One"));
+    app.poll_lyrics().await;
+    assert_eq!(
+        fake.request_count("getLyricsBySongId").await,
+        2,
+        "a cached song is not fetched again"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_fetch_is_recorded_as_failed() {
+    let fake = FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+    fake.expect_error("getLyricsBySongId", 0, "boom").await;
+    let (app, _dir) = app_on(&fake).await;
+    app.daemon_state.write().await.now_playing.song = Some(song("s1", "One"));
+    app.client_state.write().await.lyrics.open_view();
+    app.poll_lyrics().await;
+    let mut failed = false;
+    for _ in 0..300 {
+        failed = app.client_state.read().await.lyrics.get("s1") == Some(&LyricsLoad::Failed);
+        if failed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(failed, "fetch error recorded as Failed");
+}
+
+#[tokio::test]
+#[serial]
+async fn y_toggles_the_view_and_a_page_key_closes_it() {
+    let fake = FakeSubsonic::start().await;
+    let (mut app, _dir) = app_on(&fake).await;
+    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    assert!(app.client_state.read().await.lyrics.open);
+    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    assert!(!app.client_state.read().await.lyrics.open);
+    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('2'))).await.unwrap();
+    let cs = app.client_state.read().await;
+    assert!(!cs.lyrics.open, "page switch closes the view");
+    assert_eq!(cs.page, Page::Queue);
+}
+
+#[tokio::test]
+#[serial]
+async fn page_keys_do_nothing_behind_the_open_view() {
+    let fake = FakeSubsonic::start().await;
+    let (mut app, _dir) = app_on(&fake).await;
+    {
+        let mut ds = app.daemon_state.write().await;
+        ds.queue = vec![song("a", "A"), song("b", "B")];
+        ds.queue_position = None;
+    }
+    {
+        let mut cs = app.client_state.write().await;
+        cs.page = Page::Queue;
+        cs.queue_state.selected = Some(0);
+    }
+    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('d'))).await.unwrap();
+    assert_eq!(
+        app.daemon_state.read().await.queue.len(),
+        2,
+        "d must not remove"
+    );
+    assert_eq!(app.client_state.read().await.queue_state.selected, Some(0));
+}
+
+#[tokio::test]
+#[serial]
+async fn mouse_wheel_scrolls_the_open_view() {
+    let fake = FakeSubsonic::start().await;
+    let (mut app, _dir) = app_on(&fake).await;
+    app.client_state.write().await.lyrics.open_view();
+    let wheel = |kind| MouseEvent {
+        kind,
+        column: 5,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    };
+    app.handle_mouse(wheel(MouseEventKind::ScrollDown))
+        .await
+        .unwrap();
+    assert_eq!(app.client_state.read().await.lyrics.scroll, 3);
+    app.handle_mouse(wheel(MouseEventKind::ScrollUp))
+        .await
+        .unwrap();
+    assert_eq!(app.client_state.read().await.lyrics.scroll, 0);
+}
+
+// render
+
+const W: u16 = 80;
+const H: u16 = 30;
+/// Screen row of the first inner content row: header 1 + block border 1.
+const FIRST_ROW: u16 = 2;
+/// Inner rows of the view at H = 30: 30 - header 1 - now-playing 7 - footer 2 - borders 2.
+const INNER: u16 = 18;
+
+fn view(lyrics: Option<LyricsLoad>) -> (DaemonState, ClientState) {
+    let mut daemon = DaemonState::new(Config::new());
+    daemon.config.theme = "default".into();
+    daemon.now_playing.song = Some(song("s1", "Tune"));
+    let mut client = ClientState::default();
+    client.lyrics.open_view();
+    if let Some(l) = lyrics {
+        client.lyrics.set("s1".into(), l);
+    }
+    (daemon, client)
+}
+
+#[test]
+fn synced_view_keeps_the_current_line_centred_and_highlighted() {
+    let starts: Vec<i32> = (0..40).map(|i| i * 1000).collect();
+    let (mut daemon, mut client) = view(Some(LyricsLoad::Ready(synced(&starts, None))));
+    daemon.now_playing.position = 20.5;
+    let c = *client.settings_state.theme_colors();
+    let s = render_styled(W, H, &daemon, &mut client);
+    let cur = s.row_of("<<20>>").expect("current line drawn");
+    assert_eq!(cur, FIRST_ROW + INNER / 2, "current line sits mid-view");
+    assert!(s.row_has_fg(cur, c.playing));
+    assert!(s.row_has_fg(s.row_of("<<19>>").unwrap(), c.played));
+    assert!(s.row_has_fg(s.row_of("<<21>>").unwrap(), c.song));
+    assert!(
+        s.row_of("<<10>>").is_none(),
+        "lines above the window are gone"
+    );
+    assert!(
+        s.text().contains("Lyrics - Test Artist - Tune"),
+        "title names the song"
+    );
+}
+
+#[test]
+fn before_the_first_line_nothing_is_highlighted_and_the_first_line_waits_mid_view() {
+    let (mut daemon, mut client) = view(Some(LyricsLoad::Ready(synced(&[5000, 9000], None))));
+    daemon.now_playing.position = 1.0;
+    let c = *client.settings_state.theme_colors();
+    let s = render_styled(W, H, &daemon, &mut client);
+    let first = s.row_of("<<00>>").unwrap();
+    assert_eq!(first, FIRST_ROW + INNER / 2);
+    assert!(!s.row_has_fg(first, c.playing));
+}
+
+#[test]
+fn offset_moves_the_highlight_in_the_render() {
+    let (mut daemon, mut client) = view(Some(LyricsLoad::Ready(synced(&[0, 10_000], Some(2000)))));
+    daemon.now_playing.position = 8.0;
+    let c = *client.settings_state.theme_colors();
+    let s = render_styled(W, H, &daemon, &mut client);
+    assert!(s.row_has_fg(s.row_of("<<01>>").unwrap(), c.playing));
+}
+
+#[test]
+fn unsynced_view_scrolls_and_clamps_the_offset() {
+    let (daemon, mut client) = view(Some(LyricsLoad::Ready(plain(40))));
+    client.lyrics.scroll = 5;
+    let s = render_styled(W, H, &daemon, &mut client);
+    assert_eq!(s.row_of("<<05>>"), Some(FIRST_ROW));
+    assert!(s.row_of("<<04>>").is_none());
+    client.lyrics.scroll = 1000;
+    let s = render_styled(W, H, &daemon, &mut client);
+    assert_eq!(
+        client.lyrics.scroll,
+        40 - usize::from(INNER),
+        "clamped on render"
+    );
+    assert!(s.row_of("<<39>>").is_some(), "last line visible");
+    assert_eq!(s.row_of("<<22>>"), Some(FIRST_ROW));
+}
+
+#[test]
+fn view_states_each_show_their_message() {
+    for (load, text) in [
+        (None, "Loading lyrics"),
+        (Some(LyricsLoad::Loading), "Loading lyrics"),
+        (Some(LyricsLoad::Missing), "No lyrics for this song"),
+        (Some(LyricsLoad::Failed), "Could not load lyrics"),
+    ] {
+        let (daemon, mut client) = view(load);
+        let s = render_styled(W, H, &daemon, &mut client);
+        assert!(s.text().contains(text), "expected {text:?}\n{}", s.text());
+    }
+    let (mut daemon, mut client) = view(None);
+    daemon.now_playing.song = None;
+    let s = render_styled(W, H, &daemon, &mut client);
+    assert!(s.text().contains("nothing from the library is playing"));
+}
+
+#[test]
+fn open_view_replaces_the_page_and_its_footer_keys() {
+    let (mut daemon, mut client) = view(Some(LyricsLoad::Missing));
+    daemon.queue = vec![song("q1", "QueuedSong")];
+    client.page = Page::Queue;
+    let s = render_styled(120, H, &daemon, &mut client);
+    assert!(s.row_of("QueuedSong").is_none(), "queue page hidden");
+    assert!(s.text().contains("Close lyrics"));
+    client.lyrics.open = false;
+    let s = render_styled(120, H, &daemon, &mut client);
+    assert!(s.row_of("QueuedSong").is_some(), "page back after close");
+    assert!(s.text().contains("y:Lyrics"), "global hint lists y");
+}

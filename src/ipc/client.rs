@@ -180,6 +180,12 @@ impl DaemonClient for InProcessClient {
             DaemonRequest::FetchCoverArt { id, size } => {
                 self.handle_fetch_cover_art(&id, size).await
             }
+            DaemonRequest::FetchLyrics { id, artist, title } => Ok(DaemonResponse::Lyrics(
+                self.core
+                    .get_lyrics(&id, &artist, &title)
+                    .await
+                    .map_err(err)?,
+            )),
             DaemonRequest::Subscribe => {
                 warn!("Subscribe sent as request; use DaemonClient::subscribe instead");
                 Ok(DaemonResponse::Ok)

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, RepeatMode};
 use crate::daemon::state::{DaemonState, NowPlaying};
 use crate::secret::{deserialize_secret, serialize_revealed, Secret};
-use crate::subsonic::models::{Album, Artist, Child, MusicFolder, Playlist, SearchResult3};
+use crate::subsonic::models::{Album, Artist, Child, Lyrics, MusicFolder, Playlist, SearchResult3};
 
 /// Client-to-daemon command sent over the IPC socket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +184,16 @@ pub enum DaemonRequest {
         size: u32,
     },
 
+    /// Fetch the lyrics of a song; the artist and title serve servers without song-ID lookup.
+    FetchLyrics {
+        /// Song ID.
+        id: String,
+        /// Artist name for the legacy lookup.
+        artist: String,
+        /// Song title for the legacy lookup.
+        title: String,
+    },
+
     /// Register this connection for `DaemonEvent` broadcasts.
     Subscribe,
     /// Request a full `DaemonState` snapshot.
@@ -254,6 +264,8 @@ pub enum DaemonResponse {
     SearchResults(SearchResult3),
     /// Raw cover art image bytes.
     CoverArt(Vec<u8>),
+    /// Lyrics of the requested song; `None` when the server has none.
+    Lyrics(Option<Lyrics>),
     /// Reply to `Ping`.
     Pong,
 }

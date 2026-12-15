@@ -22,6 +22,8 @@ pub struct ClientState {
     pub queue_state: QueueState,
     /// Playlists page state.
     pub playlists: PlaylistsState,
+    /// Lyrics view for the playing song, openable over any page.
+    pub lyrics: crate::app::lyrics::LyricsState,
     /// Add-to-playlist picker overlay, openable from any song pane.
     pub playlist_picker: PlaylistPicker,
     /// Server credentials page state.
@@ -65,6 +67,12 @@ impl ClientState {
     pub fn volume_slider_visible(&self) -> bool {
         self.volume_adjusted_at
             .is_some_and(|t| t.elapsed() < VOLUME_SLIDER_HOLD)
+    }
+
+    /// Show `page` and close the lyrics view that would cover it.
+    pub const fn switch_page(&mut self, page: Page) {
+        self.page = page;
+        self.lyrics.open = false;
     }
 
     /// Show an informational footer notification.

@@ -145,6 +145,10 @@ impl App {
             }
         }
 
+        if key.modifiers == KeyModifiers::NONE && state.client.lyrics.handle_key(key.code) {
+            return Ok(());
+        }
+
         match (key.code, key.modifiers) {
             (KeyCode::Char('q'), KeyModifiers::NONE) => {
                 // Results showing but box not capturing: q backs out to the
@@ -166,27 +170,27 @@ impl App {
             // Text inputs (search, rename, server fields) are routed above,
             // so digits still type there.
             (KeyCode::Char('1'), KeyModifiers::NONE) | (KeyCode::F(1), _) => {
-                state.client.page = Page::Library;
+                state.client.switch_page(Page::Library);
                 return Ok(());
             }
             (KeyCode::Char('2'), KeyModifiers::NONE) | (KeyCode::F(2), _) => {
-                state.client.page = Page::Queue;
+                state.client.switch_page(Page::Queue);
                 return Ok(());
             }
             (KeyCode::Char('3'), KeyModifiers::NONE) | (KeyCode::F(3), _) => {
-                state.client.page = Page::QuickPlay;
+                state.client.switch_page(Page::QuickPlay);
                 return Ok(());
             }
             (KeyCode::Char('4'), KeyModifiers::NONE) | (KeyCode::F(4), _) => {
-                state.client.page = Page::Playlists;
+                state.client.switch_page(Page::Playlists);
                 return Ok(());
             }
             (KeyCode::Char('5'), KeyModifiers::NONE) | (KeyCode::F(5), _) => {
-                state.client.page = Page::Server;
+                state.client.switch_page(Page::Server);
                 return Ok(());
             }
             (KeyCode::Char('6'), KeyModifiers::NONE) | (KeyCode::F(6), _) => {
-                state.client.page = Page::Settings;
+                state.client.switch_page(Page::Settings);
                 return Ok(());
             }
             (KeyCode::Char('p' | ' '), KeyModifiers::NONE) => {
@@ -299,6 +303,11 @@ impl App {
                 return Ok(());
             }
             _ => {}
+        }
+
+        // The lyrics view covers the page: its keys must not act unseen.
+        if state.client.lyrics.open {
+            return Ok(());
         }
 
         let page = state.client.page;
