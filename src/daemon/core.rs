@@ -456,7 +456,7 @@ impl DaemonCore {
         // Mask the wire path explicitly. Secret::Serialize would emit "***" but we want "" so the client treats it as empty.
         cfg.password.clear();
         cfg.password_file = None;
-        self.emit(DaemonEvent::ConfigChanged(cfg));
+        self.emit(DaemonEvent::ConfigChanged(Box::new(cfg)));
     }
 }
 

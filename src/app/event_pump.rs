@@ -111,7 +111,7 @@ pub async fn apply_event(
             }
         }
         DaemonEvent::ConfigChanged(cfg) => {
-            apply_config_changed(daemon_state, client_state, client, cover_art, cfg).await;
+            apply_config_changed(daemon_state, client_state, client, cover_art, *cfg).await;
         }
         DaemonEvent::LibraryInvalidated => {
             apply_library_invalidated(daemon_state, client_state, client).await;

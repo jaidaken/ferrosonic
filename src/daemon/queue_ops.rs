@@ -243,11 +243,17 @@ impl DaemonCore {
         if songs.is_empty() {
             return Ok(());
         }
+        let Some((songs, EnqueueMode::Replace { play_from })) = self
+            .filter_enqueue(songs, EnqueueMode::Replace { play_from: Some(0) })
+            .await
+        else {
+            return Ok(());
+        };
         self.emit(DaemonEvent::Notification {
             message: format!("Playing album: {} ({} songs)", album.name, songs.len()),
             is_error: false,
         });
-        self.replace_queue_and_play(songs, Some(0), PlayMode::Buffered)
+        self.replace_queue_and_play(songs, play_from, PlayMode::Buffered)
             .await
     }
 

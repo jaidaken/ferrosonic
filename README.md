@@ -324,7 +324,7 @@ F-keys still switch pages from the Server page; any unsaved edits are discarded 
 | `Left` | Previous option |
 | `Right` / `Enter` | Next option |
 
-Settings include theme selection, cava visualizer toggle + size, cover art toggle + size, repeat mode, auto-continue, scrobbling, desktop notifications, and the daemon-mode preference. Changes are saved automatically. The daemon-mode toggle takes effect on the next launch.
+Settings include theme selection, cava visualizer toggle + size, visualiser band count, frequency range and axes, cover art toggle + size, repeat mode, auto-continue, scrobbling, ReplayGain mode and preamp, the queue filter switch, desktop notifications, and the daemon-mode preference. Changes are saved automatically. The daemon-mode toggle takes effect on the next launch.
 
 ### Page Up, Page Down, Home, End
 

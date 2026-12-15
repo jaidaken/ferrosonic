@@ -307,12 +307,13 @@ impl App {
                 }
                 return Ok(());
             }
-            Some(Action::RateSelected) => {
+            // The lyrics view hides the page, so its song is the one on screen: the playing song.
+            Some(Action::RateSelected) if !state.client.lyrics.open => {
                 state.client.rating_target = Some(RatingTarget::Selected);
                 state.client.notify("Rate selected song: 0-5 (0 clears)");
                 return Ok(());
             }
-            Some(Action::RatePlaying) => {
+            Some(Action::RatePlaying | Action::RateSelected) => {
                 state.client.rating_target = Some(RatingTarget::Playing);
                 state.client.notify("Rate playing song: 0-5 (0 clears)");
                 return Ok(());

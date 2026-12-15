@@ -2,7 +2,7 @@
 
 pub use crate::app::keyspec::KeySpec;
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::paging::Jump;
 use crate::app::state::Page;
@@ -560,11 +560,19 @@ impl Keymap {
     }
 
     fn find(&self, ev: &KeyEvent, applies: impl Fn(&Def) -> bool) -> Option<Action> {
-        let spec = KeySpec::from_event(ev);
-        DEFS.iter()
-            .zip(&self.binds)
-            .find(|(d, keys)| applies(d) && keys.contains(&spec))
-            .map(|(d, _)| d.action)
+        let hit = |spec: KeySpec| {
+            DEFS.iter()
+                .zip(&self.binds)
+                .find(|(d, keys)| applies(d) && keys.contains(&spec))
+                .map(|(d, _)| d.action)
+        };
+        // Function keys act with any modifier held, as in 0.7.1; an exact binding still wins.
+        hit(KeySpec::from_event(ev)).or_else(|| match ev.code {
+            KeyCode::F(_) if !ev.modifiers.is_empty() => {
+                hit(KeySpec::new(ev.code, KeyModifiers::NONE))
+            }
+            _ => None,
+        })
     }
 
     /// The global action bound to this key, if any.
@@ -667,6 +675,35 @@ mod tests {
         for (i, d) in DEFS.iter().enumerate() {
             assert_eq!(map.binds[i], default_keys(d), "{}", d.name);
         }
+    }
+
+    #[test]
+    fn function_keys_switch_pages_with_any_modifier_unless_bound_exactly() {
+        let map = Keymap::default();
+        for mods in [
+            KeyModifiers::NONE,
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+        ] {
+            assert_eq!(
+                map.global_action(&ev(KeyCode::F(2), mods)),
+                Some(Action::PageQueue),
+                "{mods:?}"
+            );
+        }
+        let mut cfg = KeysConfig::new();
+        cfg.insert("next".into(), KeyValue::One("shift+f2".into()));
+        let (map, warnings) = Keymap::from_config(&cfg);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            map.global_action(&ev(KeyCode::F(2), KeyModifiers::SHIFT)),
+            Some(Action::Next)
+        );
+        assert_eq!(
+            map.global_action(&ev(KeyCode::F(2), KeyModifiers::CONTROL)),
+            Some(Action::PageQueue)
+        );
     }
 
     #[test]

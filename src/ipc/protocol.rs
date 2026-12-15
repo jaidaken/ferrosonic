@@ -382,8 +382,8 @@ pub enum DaemonEvent {
     },
     /// Repeat mode changed.
     RepeatModeChanged(RepeatMode),
-    /// Persisted configuration changed.
-    ConfigChanged(Config),
+    /// Persisted configuration changed. Boxed: `Config` is much larger than every other event.
+    ConfigChanged(Box<Config>),
     /// Daemon is shutting down; subscribers should disconnect.
     Shutdown,
     /// Opt-in pull-style alternative to the bulk `ArtistsChanged` etc events.

@@ -314,6 +314,30 @@ async fn star_prefix_then_zero_clears_the_highlighted_queue_song() -> R {
 
 #[tokio::test]
 #[serial]
+async fn star_prefix_in_the_lyrics_view_rates_the_playing_song_not_the_hidden_one() -> R {
+    let client = RecordingClient::new();
+    let mut app = App::with_remote_client(client.clone(), Config::new());
+    {
+        let mut ds = app.daemon_state.write().await;
+        ds.queue = vec![song("q0", "A"), song("q1", "B")];
+        ds.now_playing.song = Some(song("np", "Now"));
+    }
+    {
+        let mut cs = app.client_state.write().await;
+        cs.page = Page::Queue;
+        cs.queue_state.selected = Some(1);
+        cs.lyrics.open = true;
+    }
+    press_all(&mut app, &[KeyCode::Char('*'), KeyCode::Char('3')]).await?;
+    assert_eq!(
+        rating_requests(&client.requests().await),
+        [("np".into(), 3)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
 async fn non_digit_after_the_prefix_cancels_and_acts_normally() -> R {
     let client = RecordingClient::new();
     let mut app = App::with_remote_client(client.clone(), Config::new());

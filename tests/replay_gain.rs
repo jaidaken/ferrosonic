@@ -217,7 +217,7 @@ async fn config_changed_event_updates_the_settings_rows() -> TestResult {
         replay_gain_preamp: -3,
         ..Config::new()
     };
-    tx.send(DaemonEvent::ConfigChanged(cfg))?;
+    tx.send(DaemonEvent::ConfigChanged(Box::new(cfg)))?;
 
     let mut seen = (ReplayGainMode::Off, 0);
     for _ in 0..200 {

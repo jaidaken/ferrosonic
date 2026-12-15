@@ -428,6 +428,35 @@ impl FakeSubsonic {
             .await;
     }
 
+    /// `getAlbum` whose songs carry explicit ids and ratings (`None` = unrated).
+    pub async fn expect_get_album_rated(&self, id: &str, name: &str, songs: &[(&str, Option<u8>)]) {
+        let song_list: Vec<Value> = songs
+            .iter()
+            .map(|(sid, rating)| {
+                let mut s = json!({
+                    "id": sid,
+                    "title": sid,
+                    "artist": "Test Artist",
+                    "album": name,
+                    "duration": 180,
+                    "isDir": false
+                });
+                if let Some(r) = rating {
+                    s["userRating"] = json!(r);
+                }
+                s
+            })
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/rest/getAlbum"))
+            .and(wiremock::matchers::query_param("id", id))
+            .respond_with(ok_body(json!({
+                "album": { "id": id, "name": name, "song": song_list }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
     pub async fn expect_get_playlist(&self, id: &str, name: &str, songs: &[&str]) {
         let song_list: Vec<Value> = songs
             .iter()

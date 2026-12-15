@@ -290,14 +290,21 @@ impl App {
 
         self.shutdown_subsystems().await;
 
-        disable_raw_mode().map_err(UiError::TerminalInit)?;
-        execute!(
+        // Every step runs even when an earlier one fails (a closed terminal fails them all).
+        let raw = disable_raw_mode().map_err(UiError::TerminalInit);
+        let screen = execute!(
             terminal.backend_mut(),
             LeaveAlternateScreen,
             DisableMouseCapture
         )
-        .map_err(UiError::TerminalInit)?;
-        terminal.show_cursor().map_err(UiError::Render)?;
+        .map_err(UiError::TerminalInit);
+        let cursor = terminal.show_cursor().map_err(UiError::Render);
+        if cursor.is_err() {
+            // ratatui's Drop retries show_cursor and eprintln!s the failure; on a closed
+            // terminal that print panics, and the panic hangs the exit.
+            std::mem::forget(terminal);
+        }
+        raw.and(screen).and(cursor)?;
 
         info!("Terminal restored");
         result

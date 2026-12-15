@@ -326,7 +326,7 @@ async fn config_changed_event_overwrites_daemon_config() {
         &h.client_state,
         &h.client,
         &h.cover_art,
-        DaemonEvent::ConfigChanged(cfg),
+        DaemonEvent::ConfigChanged(Box::new(cfg)),
     )
     .await;
     let ds = h.daemon.read().await;

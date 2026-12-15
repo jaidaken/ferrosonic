@@ -7,7 +7,8 @@
 ### Added
 
 - **Song ratings.** `N` then 0-5 rates the playing song, `*` then 0-5 rates the
-  highlighted song (0 clears, any other key cancels). The rating shows as
+  highlighted song (0 clears, any other key cancels). With the lyrics view open,
+  `*` rates the playing song, because the view hides the page. The rating shows as
   `4/5` after the duration in song lists, the queue and the now-playing title,
   and MPRIS publishes it as `xesam:userRating` (0.0 to 1.0, absent when
   unrated). It is sent to the server with `setRating`, so other clients see it.
@@ -15,7 +16,7 @@
 - **Queue filter.** `QueueFilter` in `config.toml` lists exclusion rules
   (`rating <= 1`, `artist = X`, `genre = X`, `year = 1990-1999`,
   `duration < 30`, `duration > 600`). Songs matching any rule are left out of
-  albums, playlists, shuffles and auto-continue; a song you pick on its own
+  albums, playlists, shuffles, the random album and auto-continue; a song you pick on its own
   still plays. The notification line reports how many were skipped. Settings
   has a Queue Filter row to turn the rules off without deleting them
   (`QueueFilterEnabled`).
@@ -65,8 +66,11 @@
 - **Configurable shortcuts.** A `[keys]` table in `config.toml` maps action
   names to key strings, for example `next = "n"` or `pause = ["p", "ctrl+p"]`.
   Every global and per-page action has a stable name, and the defaults equal
-  the old keys. An unknown action, an unparsable key or a key claimed twice on
-  one page logs a warning at start and keeps the default. The footer hints and
+  the old keys; F1 to F6 still switch pages with Shift, Ctrl or Alt held, unless
+  that exact combination is bound. An unknown action or an unparsable key logs a
+  warning at start and keeps the default. When two actions claim one key on one
+  page, an explicit entry beats a default, and the action that loses logs a
+  warning and drops that key. The footer hints and
   the Settings help line show the active keys. The README lists every action.
 
 ### Changed
@@ -89,7 +93,10 @@
   TUI stayed alive and used a full CPU core: crossterm reads the closed
   terminal in a loop that never returns, so the event loop never saw the
   SIGHUP quit. A quit from a signal, MPRIS, the daemon or a key now wakes the
-  event loop at once, and the process exits.
+  event loop at once. The exit no longer stops part way: a failed terminal
+  restore used to print to the closed terminal, that print crashed, and the
+  crash waited forever for the stuck input thread. Every restore step now runs,
+  nothing prints to a closed terminal, and any crash still ends the process.
 - **Tracks no longer skip after a server login lockout.** In daemon mode the
   MPRIS cover-art URL was signed in the TUI, which holds no password, so every
   desktop widget fetch was a failed login. Navidrome then locked the account

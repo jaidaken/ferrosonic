@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
+use futures::FutureExt;
 use tracing::info;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
@@ -170,16 +171,23 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let run_result = app.run().await;
-    if let Err(e) = &run_result {
-        tracing::error!("Application error: {}", e);
-    }
+    // A panic must still reach process::exit below: unwinding out of main drops the
+    // runtime, which waits for the input thread, and that thread spins on a closed terminal.
+    let failed = match std::panic::AssertUnwindSafe(app.run()).catch_unwind().await {
+        Ok(Ok(())) => false,
+        Ok(Err(e)) => {
+            tracing::error!("Application error: {}", e);
+            true
+        }
+        // The panic hook already logged it and restored the terminal.
+        Err(_) => true,
+    };
     info!("Ferrosonic exiting...");
 
     // Force-exit: a stuck blocking task in the dropping runtime can otherwise
     // hang the process after quit (terminal already restored by run()).
     drop(_log_guard);
-    std::process::exit(i32::from(run_result.is_err()));
+    std::process::exit(i32::from(failed));
 }
 
 async fn connect_or_spawn(path: &std::path::Path) -> Option<std::sync::Arc<SocketClient>> {
