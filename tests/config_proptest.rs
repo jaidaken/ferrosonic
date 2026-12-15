@@ -31,6 +31,8 @@ fn arb_config() -> impl Strategy<Value = Config> {
             0u8..=100,
             any::<Option<i64>>(),
             any::<bool>(),
+            any::<bool>(),
+            proptest::collection::vec(".*", 0..4),
         ),
     )
         .prop_map(
@@ -53,6 +55,8 @@ fn arb_config() -> impl Strategy<Value = Config> {
                     volume,
                     music_folder_id,
                     music_folder_chosen,
+                    queue_filter_enabled,
+                    queue_filter,
                 ),
             )| Config {
                 base_url,
@@ -75,6 +79,8 @@ fn arb_config() -> impl Strategy<Value = Config> {
                 volume,
                 music_folder_id,
                 music_folder_chosen,
+                queue_filter_enabled,
+                queue_filter,
             },
         )
 }
@@ -101,6 +107,8 @@ fn config_round_trips_through_toml() {
             prop_assert_eq!(parsed.notifications, c.notifications);
             prop_assert_eq!(parsed.rate_switch_delay_ms, c.rate_switch_delay_ms);
             prop_assert_eq!(parsed.volume, c.volume);
+            prop_assert_eq!(parsed.queue_filter_enabled, c.queue_filter_enabled);
+            prop_assert_eq!(parsed.queue_filter, c.queue_filter);
             Ok(())
         })
         .unwrap();

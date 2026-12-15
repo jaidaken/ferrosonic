@@ -80,6 +80,34 @@ impl FakeSubsonic {
             .await;
     }
 
+    /// Random songs with explicit ids and ratings (`None` = unrated).
+    pub async fn expect_random_rated(&self, songs: &[(&str, Option<u8>)]) {
+        let song_list: Vec<Value> = songs
+            .iter()
+            .map(|(id, rating)| {
+                let mut s = json!({
+                    "id": id,
+                    "title": id,
+                    "artist": "Test Artist",
+                    "album": "Test Album",
+                    "duration": 180,
+                    "isDir": false
+                });
+                if let Some(r) = rating {
+                    s["userRating"] = json!(r);
+                }
+                s
+            })
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/rest/getRandomSongs"))
+            .respond_with(ok_body(json!({
+                "randomSongs": { "song": song_list }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
     pub async fn expect_starred(&self) {
         self.expect_starred_with(&[]).await;
     }

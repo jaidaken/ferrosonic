@@ -175,6 +175,9 @@ impl DaemonClient for InProcessClient {
             DaemonRequest::SetAutoContinue(on) => ok_response(core.set_auto_continue(on).await),
             DaemonRequest::SetScrobble(on) => ok_response(core.set_scrobble(on).await),
             DaemonRequest::SetNotifications(on) => ok_response(core.set_notifications(on).await),
+            DaemonRequest::SetQueueFilterEnabled(on) => {
+                ok_response(core.set_queue_filter_enabled(on).await)
+            }
             DaemonRequest::SetRepeatMode(mode) => ok_response(core.set_repeat_mode(mode).await),
             DaemonRequest::SetCoverArtEnabled(on) => {
                 ok_response(core.set_cover_art_enabled(on).await)
@@ -208,17 +211,12 @@ impl InProcessClient {
         songs: Vec<crate::subsonic::models::Child>,
         mode: EnqueueMode,
     ) -> Result<DaemonResponse, IpcError> {
+        let Some((songs, mode)) = self.core.filter_enqueue(songs, mode).await else {
+            return Ok(DaemonResponse::Ok);
+        };
         match mode {
-            EnqueueMode::Replace { play_from } => {
-                self.core
-                    .replace_queue_and_play(
-                        songs,
-                        play_from,
-                        crate::daemon::core::PlayMode::Buffered,
-                    )
-                    .await
-                    .map_err(err)?;
-            }
+            EnqueueMode::Replace { play_from } => self.replace_queue(songs, play_from).await?,
+            EnqueueMode::PlayPicked(i) => self.replace_queue(songs, Some(i)).await?,
             EnqueueMode::Append => {
                 let resync = {
                     let mut state = self.core.state.write().await;
@@ -262,6 +260,17 @@ impl InProcessClient {
             }
         }
         Ok(DaemonResponse::Ok)
+    }
+
+    async fn replace_queue(
+        &self,
+        songs: Vec<crate::subsonic::models::Child>,
+        play_from: Option<usize>,
+    ) -> Result<(), IpcError> {
+        self.core
+            .replace_queue_and_play(songs, play_from, crate::daemon::core::PlayMode::Buffered)
+            .await
+            .map_err(err)
     }
 
     async fn handle_remove_from_queue(&self, pos: usize) -> Result<DaemonResponse, IpcError> {

@@ -175,6 +175,8 @@ pub enum DaemonRequest {
     SetScrobble(bool),
     /// Enable or disable desktop notifications on track change.
     SetNotifications(bool),
+    /// Turn the configured queue filter rules on or off; the rules stay in the file.
+    SetQueueFilterEnabled(bool),
     /// Select the library to browse (`None` = all libraries).
     SetMusicFolder(Option<i64>),
     /// Set the repeat mode and persist the choice.
@@ -209,6 +211,9 @@ pub enum EnqueueMode {
         /// Index to start playing from, or `None` to stay stopped.
         play_from: Option<usize>,
     },
+    /// Replace the queue and play the song the user explicitly chose at this
+    /// index. That song is never filtered; the rest of the list is.
+    PlayPicked(usize),
     /// Append after the last queue entry.
     Append,
     /// Insert directly after this index.

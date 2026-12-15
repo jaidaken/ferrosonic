@@ -123,6 +123,20 @@ impl DaemonCore {
         Ok(())
     }
 
+    /// Persist the queue-filter on/off switch and broadcast the config change.
+    ///
+    /// # Errors
+    /// Returns an `Error` if persisting the config fails.
+    pub async fn set_queue_filter_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
+        {
+            let mut state = self.state.write().await;
+            state.config.queue_filter_enabled = on;
+            state.config.save_default().map_err(Error::Config)?;
+        }
+        self.emit_config_changed().await;
+        Ok(())
+    }
+
     /// Probe credentials without persisting; returns (ok, message).
     pub async fn test_server_connection(
         self: &Arc<Self>,

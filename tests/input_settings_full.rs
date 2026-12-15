@@ -65,7 +65,7 @@ async fn down_stops_at_max_field() {
             .await
             .settings_state
             .selected_field,
-        9
+        10
     );
 }
 
@@ -285,11 +285,11 @@ async fn auto_continue_field_six_toggles() {
 
 #[tokio::test]
 #[serial]
-async fn daemon_enabled_field_eight_toggles() {
+async fn daemon_enabled_field_nine_toggles() {
     let mut fx = build_app().await;
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.selected_field = 8;
+        cs.settings_state.selected_field = 9;
         cs.settings_state.daemon_enabled = false;
     }
     fx.app.handle_key(key(KeyCode::Right)).await.unwrap();
@@ -300,6 +300,41 @@ async fn daemon_enabled_field_eight_toggles() {
             .await
             .settings_state
             .daemon_enabled
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn queue_filter_field_eight_toggles() {
+    let mut fx = build_app().await;
+    {
+        let mut cs = fx.app.client_state.write().await;
+        cs.settings_state.selected_field = 8;
+        assert!(cs.settings_state.queue_filter);
+    }
+    fx.app.handle_key(key(KeyCode::Right)).await.unwrap();
+    assert!(!fx.app.client_state.read().await.settings_state.queue_filter);
+    fx.app.handle_key(key(KeyCode::Left)).await.unwrap();
+    assert!(fx.app.client_state.read().await.settings_state.queue_filter);
+}
+
+#[tokio::test]
+#[serial]
+async fn notifications_field_ten_toggles() {
+    let mut fx = build_app().await;
+    {
+        let mut cs = fx.app.client_state.write().await;
+        cs.settings_state.selected_field = 10;
+        cs.settings_state.notifications = true;
+    }
+    fx.app.handle_key(key(KeyCode::Right)).await.unwrap();
+    assert!(
+        !fx.app
+            .client_state
+            .read()
+            .await
+            .settings_state
+            .notifications
     );
 }
 

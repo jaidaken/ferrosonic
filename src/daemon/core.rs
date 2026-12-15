@@ -510,17 +510,17 @@ impl DaemonCore {
     async fn pick_unplayed_random(
         self: &Arc<Self>,
         client: &SubsonicClient,
-    ) -> Result<Vec<crate::subsonic::models::Child>, crate::error::SubsonicError> {
+    ) -> Result<(Vec<crate::subsonic::models::Child>, usize), crate::error::SubsonicError> {
         const ATTEMPTS: u32 = 3;
         const LOOKAHEAD: usize = 20;
-        let mut seen: std::collections::HashSet<String> = self
-            .state
-            .read()
-            .await
-            .queue
-            .iter()
-            .map(|s| s.id.clone())
-            .collect();
+        let (mut seen, rules): (std::collections::HashSet<String>, _) = {
+            let state = self.state.read().await;
+            (
+                state.queue.iter().map(|s| s.id.clone()).collect(),
+                state.config.queue_rules(),
+            )
+        };
+        let mut skipped = 0;
         let mut fresh = Vec::new();
         let mut fallback = Vec::new();
         for _ in 0..ATTEMPTS {
@@ -528,6 +528,9 @@ impl DaemonCore {
             if batch.is_empty() {
                 break;
             }
+            let kept = crate::queue_filter::filter_songs(&rules, batch, None, None);
+            skipped += kept.removed;
+            let batch = kept.songs;
             if fallback.is_empty() {
                 fallback.clone_from(&batch);
             }
@@ -545,9 +548,9 @@ impl DaemonCore {
         }
         if fresh.is_empty() {
             fallback.truncate(LOOKAHEAD);
-            Ok(fallback)
+            Ok((fallback, skipped))
         } else {
-            Ok(fresh)
+            Ok((fresh, skipped))
         }
     }
 
@@ -559,10 +562,26 @@ impl DaemonCore {
             return Ok(false);
         };
         let songs = match self.pick_unplayed_random(&client).await {
-            Ok(s) if !s.is_empty() => s,
-            Ok(_) => {
+            Ok((s, skipped)) if !s.is_empty() => {
+                if skipped > 0 {
+                    self.emit(DaemonEvent::Notification {
+                        message: format!(
+                            "Auto-continue: {}",
+                            super::queue_ops::skipped_message(skipped, skipped + s.len())
+                        ),
+                        is_error: false,
+                    });
+                }
+                s
+            }
+            Ok((_, skipped)) => {
+                let message = if skipped > 0 {
+                    format!("Auto-continue: queue filter skipped all {skipped} songs")
+                } else {
+                    "Auto-continue: server returned no songs".to_string()
+                };
                 self.emit(DaemonEvent::Notification {
-                    message: "Auto-continue: server returned no songs".to_string(),
+                    message,
                     is_error: true,
                 });
                 return Ok(false);

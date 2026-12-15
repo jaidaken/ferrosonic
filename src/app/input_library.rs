@@ -410,9 +410,7 @@ impl App {
                             .client
                             .request(DaemonRequest::EnqueueSongs {
                                 songs,
-                                mode: EnqueueMode::Replace {
-                                    play_from: Some(idx),
-                                },
+                                mode: EnqueueMode::PlayPicked(idx),
                             })
                             .await;
                         return Ok(());

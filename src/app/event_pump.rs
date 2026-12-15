@@ -447,6 +447,7 @@ async fn apply_config_changed(
     let auto_continue = cfg.auto_continue;
     let scrobble = cfg.scrobble;
     let notifications = cfg.notifications;
+    let queue_filter = cfg.queue_filter_enabled;
     {
         let mut ds = daemon_state.write().await;
         ds.config = cfg;
@@ -459,6 +460,7 @@ async fn apply_config_changed(
         cs.settings_state.auto_continue = auto_continue;
         cs.settings_state.scrobble = scrobble;
         cs.settings_state.notifications = notifications;
+        cs.settings_state.queue_filter = queue_filter;
     }
 
     if cover_art_enabled {

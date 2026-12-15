@@ -10,6 +10,14 @@
   and MPRIS publishes it as `xesam:userRating` (0.0 to 1.0, absent when
   unrated). It is sent to the server with `setRating`, so other clients see it.
 
+- **Queue filter.** `QueueFilter` in `config.toml` lists exclusion rules
+  (`rating <= 1`, `artist = X`, `genre = X`, `year = 1990-1999`,
+  `duration < 30`, `duration > 600`). Songs matching any rule are left out of
+  albums, playlists, shuffles and auto-continue; a song you pick on its own
+  still plays. The notification line reports how many were skipped. Settings
+  has a Queue Filter row to turn the rules off without deleting them
+  (`QueueFilterEnabled`).
+
 ### Changed
 
 - **All D-Bus code runs on zbus 6.** MPRIS (`mpris-server` 0.11), desktop

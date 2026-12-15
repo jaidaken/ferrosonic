@@ -11,6 +11,7 @@ pub mod ipc;
 pub mod mpris;
 pub(crate) mod num;
 pub mod proc_util;
+pub mod queue_filter;
 pub mod secret;
 pub mod secret_store;
 pub mod subsonic;
