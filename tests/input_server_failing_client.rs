@@ -100,7 +100,7 @@ async fn settings_save_failure_routes_through_notify_error() {
     app.handle_key(key(KeyCode::F(6))).await.unwrap();
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.selected_field = 3;
+        cs.settings_state.selected_field = 7;
         cs.settings_state.cover_art = false;
     }
     app.handle_key(key(KeyCode::Enter)).await.unwrap();

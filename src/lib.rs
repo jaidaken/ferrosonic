@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod audio;
+pub mod cava_view;
 pub mod config;
 pub mod daemon;
 pub mod error;

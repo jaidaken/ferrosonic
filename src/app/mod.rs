@@ -244,8 +244,9 @@ impl App {
                 let g = td.cava_gradient.clone();
                 let h = td.cava_horizontal_gradient.clone();
                 let size = u32::from(cs.settings_state.cava_size);
+                let view = cs.settings_state.cava_view;
                 drop(cs);
-                self.start_cava(&g, &h, size);
+                self.start_cava(&g, &h, size, view);
             }
         }
 

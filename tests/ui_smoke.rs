@@ -60,7 +60,7 @@ fn server_page_renders_without_panic() {
 fn settings_page_renders_without_panic() {
     let (daemon, mut client) = build_state();
     client.page = Page::Settings;
-    let frame = render(80, 24, &daemon, &mut client);
+    let frame = render(80, 40, &daemon, &mut client);
     insta::assert_snapshot!(frame);
 }
 

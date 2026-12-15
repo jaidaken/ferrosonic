@@ -23,18 +23,18 @@ impl App {
             Event::Mouse(mouse) => self.handle_mouse(mouse).await,
             Event::Resize(_, _) => {
                 if self.cava_parser.is_some() {
-                    let (g, h, cava_h) = {
-                        let cs = self.client_state.read().await;
+                    let (g, h, cava_h, view) = {
+                        let mut cs = self.client_state.write().await;
+                        cs.cava_screen.clear();
                         let td = cs.settings_state.current_theme();
                         (
                             td.cava_gradient.clone(),
                             td.cava_horizontal_gradient.clone(),
                             u32::from(cs.settings_state.cava_size),
+                            cs.settings_state.cava_view,
                         )
                     };
-                    self.start_cava(&g, &h, cava_h);
-                    let mut cs = self.client_state.write().await;
-                    cs.cava_screen.clear();
+                    self.start_cava(&g, &h, cava_h, view);
                 }
                 Ok(())
             }

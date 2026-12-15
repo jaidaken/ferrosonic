@@ -174,6 +174,7 @@ impl DaemonClient for InProcessClient {
             DaemonRequest::SetReplayGain { mode, preamp_db } => {
                 ok_response(core.set_replay_gain(mode, preamp_db).await)
             }
+            DaemonRequest::SetCavaView(view) => ok_response(core.set_cava_view(view).await),
             DaemonRequest::SetDaemonEnabled(on) => ok_response(core.set_daemon_enabled(on).await),
             DaemonRequest::SetAutoContinue(on) => ok_response(core.set_auto_continue(on).await),
             DaemonRequest::SetScrobble(on) => ok_response(core.set_scrobble(on).await),

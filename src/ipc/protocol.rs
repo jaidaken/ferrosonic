@@ -174,6 +174,8 @@ pub enum DaemonRequest {
         /// Gain added on top of the replay gain adjustment, in dB.
         preamp_db: i8,
     },
+    /// Set the visualiser band count, frequency range and axes.
+    SetCavaView(crate::cava_view::CavaView),
     /// Takes effect on the next TUI launch; the running daemon is unaffected.
     SetDaemonEnabled(bool),
     /// Enable or disable auto-continue past the end of the queue.

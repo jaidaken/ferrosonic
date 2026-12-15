@@ -21,8 +21,8 @@ use tokio::sync::broadcast;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const MODE_ROW: usize = 8;
-const PREAMP_ROW: usize = 9;
+const MODE_ROW: usize = 12;
+const PREAMP_ROW: usize = 13;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

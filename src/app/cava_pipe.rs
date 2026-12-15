@@ -5,6 +5,7 @@ use std::os::unix::io::FromRawFd;
 use tracing::{error, info};
 
 use super::{App, CavaColor, CavaRow, CavaSpan};
+use crate::cava_view::{band_layout, BandLayout, CavaView};
 
 impl App {
     /// Spawn cava on a pty sized to the terminal, replacing any running instance.
@@ -13,6 +14,7 @@ impl App {
         cava_gradient: &[String; 8],
         cava_horizontal_gradient: &[String; 8],
         cava_size: u32,
+        view: CavaView,
     ) {
         self.stop_cava();
 
@@ -24,8 +26,11 @@ impl App {
         );
 
         let (term_w, term_h) = crossterm::terminal::size().unwrap_or((80, 24));
-        let cava_h = crate::num::u16_sat((u32::from(term_h) * cava_size / 100).max(4));
-        let cava_w = term_w;
+        let layout = band_layout(view.plot_width(term_w), view.bands);
+        let axis_rows = u16::from(view.axes);
+        let cava_h = crate::num::u16_sat((u32::from(term_h) * cava_size / 100).max(4))
+            .saturating_sub(axis_rows);
+        let cava_w = layout.cols.max(1);
 
         let mut master: libc::c_int = 0;
         let mut slave: libc::c_int = 0;
@@ -57,7 +62,7 @@ impl App {
         let slave_stdout = unsafe { std::fs::File::from_raw_fd(slave) };
         let slave_stdin = unsafe { std::fs::File::from_raw_fd(slave_stdin_fd) };
         let slave_stderr = unsafe { std::fs::File::from_raw_fd(slave_stderr_fd) };
-        let cfg_body = generate_cava_config(cava_gradient, cava_horizontal_gradient);
+        let cfg_body = generate_cava_config(cava_gradient, cava_horizontal_gradient, view, layout);
         let cfg = match tempfile::Builder::new()
             .prefix("ferrosonic-cava-")
             .suffix(".conf")
@@ -261,20 +266,26 @@ const fn vt100_color_to_cava(color: vt100::Color) -> CavaColor {
     }
 }
 
-/// Render a cava config with the theme's vertical and horizontal gradients.
+/// Render a cava config with the theme's gradients, band layout and frequency range.
 #[must_use]
-pub fn generate_cava_config(g: &[String; 8], h: &[String; 8]) -> String {
+pub fn generate_cava_config(
+    g: &[String; 8],
+    h: &[String; 8],
+    view: CavaView,
+    layout: BandLayout,
+) -> String {
+    let bars = if view.bands == 0 { 0 } else { layout.bands };
     format!(
         "\
 [general]
 framerate = 60
 autosens = 1
 overshoot = 0
-bars = 0
-bar_width = 1
+bars = {bars}
+bar_width = {bar_width}
 bar_spacing = 0
-lower_cutoff_freq = 10
-higher_cutoff_freq = 18000
+lower_cutoff_freq = {low}
+higher_cutoff_freq = {high}
 
 [input]
 sample_rate = 96000
@@ -314,6 +325,9 @@ monstercat = 0
 waves = 0
 noise_reduction = 11
 ",
+        bar_width = layout.bar_width,
+        low = view.low_hz,
+        high = view.high_hz,
         g0 = g[0],
         g1 = g[1],
         g2 = g[2],

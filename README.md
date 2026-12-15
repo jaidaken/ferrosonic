@@ -121,6 +121,10 @@ Theme = "Default"
 Daemon = true
 Cava = false
 CavaSize = 40
+CavaBands = 0
+CavaLowFreq = 10
+CavaHighFreq = 18000
+CavaAxes = false
 AutoContinue = false
 RepeatMode = "Off"
 CoverArt = false
@@ -145,6 +149,10 @@ ReplayGainPreamp = 0
 | `Daemon` | `true` (default) auto-spawns the background daemon; `false` runs single-process |
 | `Cava` | Enable the cava visualizer pane |
 | `CavaSize` | Cava pane height percentage (10-80, step 5) |
+| `CavaBands` | Visualiser band count: `0` fills the width with one band per column (default), otherwise 8-256 (the Settings page steps by 8) |
+| `CavaLowFreq` | Lowest frequency shown in Hz, 10-500 (default 10) |
+| `CavaHighFreq` | Highest frequency shown in Hz, 2000-20000 (default 18000) |
+| `CavaAxes` | `true` draws a frequency axis under the bars and a level axis on the left (default `false`). The level axis is relative to the loudest bar, not dB: cava reports a normalised height. |
 | `AutoContinue` | Fetch fresh random songs and keep playing when the queue ends |
 | `RepeatMode` | Queue repeat: `"Off"`, `"One"`, or `"All"` |
 | `CoverArt` | Show cover art in the now-playing section (kitty / iTerm2 / sixel terminals) |

@@ -28,6 +28,17 @@
   mpv reads the ReplayGain tags from the stream itself. Any gain change
   leaves bit-perfect output, so it is off by default.
 
+- **Visualiser bands, frequency range and axes (#35).** Four new Settings rows
+  under Cava Size and four config keys: `CavaBands` (`Auto`, or 8 to 256 in
+  steps of 8), `CavaLowFreq` (10 to 500 Hz), `CavaHighFreq` (2 to 20 kHz) and
+  `CavaAxes`. With axes on, a frequency axis under the bars labels 20Hz to 20kHz
+  at the band that holds each frequency on cava's log scale, and a level axis on
+  the left reads 100%, 50% and 0%. Cava reports a normalised bar height, not dB,
+  so the level axis is relative to the loudest bar and is not a decibel scale.
+  Axes are off by default and the default band count and range are the old ones,
+  so the visualiser looks as before until you change a row. A change restarts
+  cava with the new config at once.
+
 ### Changed
 
 - **All D-Bus code runs on zbus 6.** MPRIS (`mpris-server` 0.11), desktop
