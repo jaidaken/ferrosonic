@@ -296,6 +296,57 @@ async fn a_proxy_error_page_on_the_probe_does_not_turn_the_extension_off() -> R 
 
 #[tokio::test]
 #[serial]
+async fn login_rate_limit_and_portal_pages_on_the_probe_do_not_turn_the_extension_off() -> R {
+    // 200 = a captive portal's HTML page in place of the Subsonic JSON
+    for status in [401, 403, 408, 429, 200] {
+        let fake = FakeSubsonic::start().await;
+        fake.expect_status_once("getOpenSubsonicExtensions", status)
+            .await;
+        fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
+        fake.expect_lyrics_by_song_id(json!([
+            {"lang": "eng", "synced": false, "line": [{"value": "structured"}]}
+        ]))
+        .await;
+        fake.expect_legacy_lyrics("legacy").await;
+        let c = client(&fake).await?;
+        assert!(
+            c.get_lyrics("s1", "A", "T").await.is_err(),
+            "HTTP {status} reaches the caller"
+        );
+        let got = c
+            .get_lyrics("s1", "A", "T")
+            .await?
+            .ok_or("lyrics returned")?;
+        assert_eq!(
+            got.line[0].value, "structured",
+            "HTTP {status}: the probe ran again"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_without_the_route_has_no_extension() -> R {
+    let fake = FakeSubsonic::start().await; // no extensions mock: HTTP 404
+    fake.expect_legacy_lyrics("only text").await;
+    let c = client(&fake).await?;
+    let got = c
+        .get_lyrics("s1", "A", "T")
+        .await?
+        .ok_or("legacy lyrics returned")?;
+    assert_eq!(got.line[0].value, "only text");
+    c.get_lyrics("s2", "A", "T").await?;
+    assert_eq!(
+        fake.request_count("getOpenSubsonicExtensions").await,
+        1,
+        "the answer is kept"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
 async fn an_unknown_method_answer_means_no_extension() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_error("getOpenSubsonicExtensions", 0, "Unknown method")

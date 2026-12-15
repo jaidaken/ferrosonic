@@ -294,20 +294,21 @@ impl SubsonicClient {
     }
 
     /// Whether the server advertises the `OpenSubsonic` extension `name`. A server that
-    /// answers without the call (generic error, version, not found, or no Subsonic JSON)
-    /// is a plain Subsonic server and has none.
+    /// lacks the call (HTTP 404, or a Subsonic error 0, 30 or 70) is a plain Subsonic
+    /// server and has none.
     ///
     /// # Errors
-    /// Login, transport, server (5xx) and other errors: the answer is unknown.
+    /// Any other failure (login, rate limit, proxy or captive-portal page, transport):
+    /// the answer is unknown.
     pub async fn has_extension(&self, name: &str) -> Result<bool, SubsonicError> {
         match self.get_open_subsonic_extensions().await {
             Ok(names) => Ok(names.iter().any(|n| n == name)),
-            Err(
-                SubsonicError::Api {
-                    code: 0 | 30 | 70, ..
-                }
-                | SubsonicError::Parse(_),
-            ) => Ok(false),
+            Err(SubsonicError::Api {
+                code: 0 | 30 | 70, ..
+            }) => Ok(false),
+            Err(SubsonicError::Http(e)) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
+                Ok(false)
+            }
             Err(e) => Err(e),
         }
     }
@@ -363,10 +364,9 @@ impl SubsonicClient {
         );
 
         let response = self.http.get(url).send().await?;
-        if response.status().is_server_error() {
-            // A proxy's error page is not a Subsonic answer: report the transport fault, not Parse.
-            response.error_for_status_ref()?;
-        }
+        // Subsonic answers errors with 200 and a JSON body; any other status (a proxy or
+        // login page, rate limit, missing route) is a transport fault, not Parse.
+        response.error_for_status_ref()?;
         let text = response.text().await?;
 
         let parsed: SubsonicResponse<T> = serde_json::from_str(&text)

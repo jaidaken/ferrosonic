@@ -116,22 +116,24 @@ async fn a_failed_start_up_check_is_retried_and_selects_the_modern_path() {
     fake.expect_report_playback().await;
     let td = TestDaemon::new_with_fake_subsonic(fake).await;
 
-    let mut asked = 0;
+    let mut stored = false;
     for _ in 0..400 {
-        asked = td
-            .fake_subsonic
-            .request_count("getOpenSubsonicExtensions")
-            .await;
-        if asked >= 2 {
+        stored = td.core.playback_report_for_test();
+        if stored {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(
-        asked >= 2,
-        "the check runs again after the login error; asked {asked}"
+        stored,
+        "the check runs again after the login error and finds playbackReport"
     );
-    tokio::time::sleep(Duration::from_millis(50)).await; // let the answer be stored
+    assert!(
+        td.fake_subsonic
+            .request_count("getOpenSubsonicExtensions")
+            .await
+            >= 2
+    );
 
     set_now_playing(&td, "s1", PlaybackState::Playing, 0.0, 300.0).await;
     td.core.scrobble_tick().await;
@@ -143,6 +145,42 @@ async fn a_failed_start_up_check_is_retried_and_selects_the_modern_path() {
         query(&td, "/rest/scrobble").await.is_empty(),
         "no classic scrobble"
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_change_drops_the_previous_servers_capability(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let fake = common::FakeSubsonic::start().await;
+    fake.expect_open_subsonic_extensions(&["playbackReport"])
+        .await;
+    let td = TestDaemon::new_with_fake_subsonic(fake).await;
+    let mut stored = false;
+    for _ in 0..400 {
+        stored = td.core.playback_report_for_test();
+        if stored {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(stored, "the first server has playbackReport");
+
+    let other = common::FakeSubsonic::start().await;
+    other
+        .expect_status_once("getOpenSubsonicExtensions", 401)
+        .await;
+    td.core
+        .update_server_config(
+            &other.url(),
+            "test",
+            &ferrosonic::secret::Secret::from_string("test".to_string()),
+        )
+        .await?;
+    assert!(
+        !td.core.playback_report_for_test(),
+        "the new server's check failed: classic path, not the old server's answer"
+    );
+    Ok(())
 }
 
 #[tokio::test]

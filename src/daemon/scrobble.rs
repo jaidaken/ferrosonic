@@ -61,6 +61,9 @@ impl DaemonCore {
     /// An unknown answer (server unreachable, login refused) keeps the classic
     /// path and asks again with backoff until a server change or shutdown.
     pub(super) fn spawn_refresh_scrobble_capability(self: &Arc<Self>) {
+        // The answer belongs to the previous server: classic until the new one answers.
+        self.playback_report_supported
+            .store(false, Ordering::Release);
         if self.shutdown.load(Ordering::Acquire) {
             return;
         }
@@ -71,14 +74,19 @@ impl DaemonCore {
             }
             let generation = core.config_gen.load(Ordering::Acquire);
             let mut delay = CAPABILITY_RETRY_FIRST;
+            let stale = || {
+                core.shutdown.load(Ordering::Acquire)
+                    || core.config_gen.load(Ordering::Acquire) != generation
+            };
             loop {
                 let Some(client) = core.subsonic.read().await.clone() else {
                     return;
                 };
+                if stale() {
+                    return; // a newer check owns the new server
+                }
                 let answer = client.has_extension("playbackReport").await;
-                if core.shutdown.load(Ordering::Acquire)
-                    || core.config_gen.load(Ordering::Acquire) != generation
-                {
+                if stale() {
                     return; // the answer is for a server no longer in use
                 }
                 match answer {
@@ -97,6 +105,12 @@ impl DaemonCore {
                 delay = (delay * 2).min(CAPABILITY_RETRY_MAX);
             }
         });
+    }
+
+    /// Test seam: the detected `playbackReport` capability.
+    #[doc(hidden)]
+    pub fn playback_report_for_test(&self) -> bool {
+        self.playback_report_supported.load(Ordering::Acquire)
     }
 
     /// Test seam: force the detected `playbackReport` capability.

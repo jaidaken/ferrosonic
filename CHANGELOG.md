@@ -123,11 +123,12 @@
   refused request per song.
 - **A server that was down at start no longer loses `reportPlayback`.** The
   daemon asked the server for its OpenSubsonic extensions once at start. When
-  that request failed (Wi-Fi not up yet, a refused login, a proxy error page),
-  it used the classic `scrobble` path until the next server change. Now only a
-  server that answers without the call counts as a plain Subsonic server; any
-  other failure is retried, first after 1 s and then less often, up to every
-  5 minutes. Lyrics use the same rule.
+  that request failed (Wi-Fi not up yet, a refused login, a rate limit, a proxy
+  or captive-portal page), it used the classic `scrobble` path until the next
+  server change. Now only a server without the call (HTTP 404, or a Subsonic
+  error 0, 30 or 70) counts as a plain Subsonic server; any other failure is
+  retried, first after 1 s and then less often, up to every 5 minutes. A server
+  change drops the previous server's answer at once. Lyrics use the same rule.
 - **Server errors no longer print the auth token.** An HTTP error from the
   Subsonic client included the full request URL, with the username, token
   and salt, in the log and in notifications. The URL is now left out.
