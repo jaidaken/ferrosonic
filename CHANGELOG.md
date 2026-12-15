@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
 ### Added
 
 - **Song ratings.** `N` then 0-5 rates the playing song, `*` then 0-5 rates the
