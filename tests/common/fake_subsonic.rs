@@ -229,6 +229,26 @@ impl FakeSubsonic {
             .await;
     }
 
+    /// `getLyricsBySongId` answering with these `structuredLyrics` entries.
+    pub async fn expect_lyrics_by_song_id(&self, structured: Value) {
+        Mock::given(method("GET"))
+            .and(path("/rest/getLyricsBySongId"))
+            .respond_with(ok_body(json!({
+                "lyricsList": { "structuredLyrics": structured }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Legacy `getLyrics` answering with this plain text.
+    pub async fn expect_legacy_lyrics(&self, value: &str) {
+        Mock::given(method("GET"))
+            .and(path("/rest/getLyrics"))
+            .respond_with(ok_body(json!({ "lyrics": { "value": value } })))
+            .mount(&self.server)
+            .await;
+    }
+
     pub async fn expect_scrobble(&self) {
         Mock::given(method("GET"))
             .and(path("/rest/scrobble"))

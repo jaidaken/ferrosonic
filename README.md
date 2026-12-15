@@ -224,6 +224,7 @@ It is resolved at startup. Because the background daemon has no terminal, **the 
 | `r` | Cycle repeat mode (Off → One → All) |
 | `-` / `+` | Volume −1 % / +1 % (numpad works too; `=` is `+` without Shift) |
 | `[` / `]` | Volume −5 % / +5 % |
+| `y` | Show or hide the lyrics view for the playing song (synced lyrics follow playback; `Esc` closes, `j` / `k` / `PgUp` / `PgDn` / wheel scroll plain lyrics) |
 | `Shift+T` | Shuffle the entire library and play |
 | `Ctrl+R` | Refresh data from server |
 | `F1` / `1` | Library page |

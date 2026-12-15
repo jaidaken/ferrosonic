@@ -10,9 +10,10 @@ use url::Url;
 use super::auth::generate_auth_params;
 use super::models::{
     Album, AlbumData, AlbumList2Data, Artist, ArtistData, ArtistsData, Child, InternetRadioStation,
-    InternetRadioStationsData, MusicFolder, MusicFoldersData, OpenSubsonicExtensionsData, PingData,
-    Playlist, PlaylistData, PlaylistsData, RandomSongsData, ScanStatus, ScanStatusData,
-    Search3Data, SearchResult3, StarredSongsData, SubsonicResponse,
+    InternetRadioStationsData, LegacyLyricsData, Lyrics, LyricsListData, MusicFolder,
+    MusicFoldersData, OpenSubsonicExtensionsData, PingData, Playlist, PlaylistData, PlaylistsData,
+    RandomSongsData, ScanStatus, ScanStatusData, Search3Data, SearchResult3, StarredSongsData,
+    SubsonicResponse,
 };
 use crate::error::SubsonicError;
 use crate::secret::Secret;
@@ -30,6 +31,8 @@ pub struct SubsonicClient {
     http: Client,
     /// Library to scope browse calls to; `None` means all libraries.
     music_folder_id: Option<i64>,
+    /// Whether the server advertises `songLyrics`; probed once, shared by clones.
+    lyrics_supported: Arc<tokio::sync::OnceCell<bool>>,
 }
 
 impl SubsonicClient {
@@ -54,6 +57,7 @@ impl SubsonicClient {
             password: Arc::new(password.clone()),
             http,
             music_folder_id: None,
+            lyrics_supported: Arc::new(tokio::sync::OnceCell::new()),
         })
     }
 
@@ -133,6 +137,46 @@ impl SubsonicClient {
         );
         let data: Search3Data = self.request(&self.with_folder(endpoint)).await?;
         Ok(data.result)
+    }
+
+    /// Lyrics for a song: `getLyricsBySongId` when the server advertises `songLyrics`, else the legacy `getLyrics` by artist and title. `None` when the server has none.
+    ///
+    /// # Errors
+    /// Returns a `SubsonicError` if the request fails or the response cannot be parsed.
+    pub async fn get_lyrics(
+        &self,
+        id: &str,
+        artist: &str,
+        title: &str,
+    ) -> Result<Option<Lyrics>, SubsonicError> {
+        let structured = *self
+            .lyrics_supported
+            .get_or_try_init(|| async {
+                match self.get_open_subsonic_extensions().await {
+                    Ok(names) => Ok(names.iter().any(|n| n == "songLyrics")),
+                    // The server answered but lacks the call: a plain Subsonic server.
+                    Err(SubsonicError::Api { .. } | SubsonicError::Parse(_)) => Ok(false),
+                    Err(e) => Err(e),
+                }
+            })
+            .await?;
+        if structured {
+            let data: LyricsListData = self
+                .request(&format!("getLyricsBySongId?id={}", urlencoding::encode(id)))
+                .await?;
+            return Ok(Lyrics::best_of(data.lyrics_list.structured_lyrics));
+        }
+        if artist.is_empty() && title.is_empty() {
+            return Ok(None);
+        }
+        let data: LegacyLyricsData = self
+            .request(&format!(
+                "getLyrics?artist={}&title={}",
+                urlencoding::encode(artist),
+                urlencoding::encode(title)
+            ))
+            .await?;
+        Ok(Lyrics::from_plain(&data.lyrics.value))
     }
 
     /// Star the song with `id`.

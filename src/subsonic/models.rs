@@ -43,6 +43,112 @@ pub struct OpenSubsonicExtension {
     pub versions: Vec<i32>,
 }
 
+/// One lyric line. `start` is milliseconds from the track start; unsynced lyrics omit it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricLine {
+    /// Start time in milliseconds, before the track offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<i32>,
+    /// Line text; empty for an instrumental gap.
+    #[serde(default)]
+    pub value: String,
+}
+
+/// One lyrics track: an `OpenSubsonic` `structuredLyrics` entry, or a legacy plain-text `getLyrics` body.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lyrics {
+    /// Language tag, `und` when unknown.
+    #[serde(default)]
+    pub lang: String,
+    /// Milliseconds to apply to every line start; positive shows lines sooner.
+    #[serde(default)]
+    pub offset: Option<i32>,
+    /// True when every line carries a start time.
+    #[serde(default)]
+    pub synced: bool,
+    /// Lines in start order (synced) or reading order (unsynced).
+    #[serde(default)]
+    pub line: Vec<LyricLine>,
+}
+
+impl Lyrics {
+    /// Unsynced lyrics from a plain-text body; `None` when it holds no text.
+    #[must_use]
+    pub fn from_plain(text: &str) -> Option<Self> {
+        let line: Vec<LyricLine> = text
+            .lines()
+            .map(|l| LyricLine {
+                start: None,
+                value: l.trim_end().to_string(),
+            })
+            .collect();
+        line.iter().any(|l| !l.value.is_empty()).then(|| Self {
+            lang: "und".to_string(),
+            offset: None,
+            synced: false,
+            line,
+        })
+    }
+
+    /// The best usable track of a server's list: the first synced one with lines, else the first with lines.
+    #[must_use]
+    pub fn best_of(list: Vec<Self>) -> Option<Self> {
+        let mut usable = list.into_iter().filter(|l| !l.line.is_empty());
+        let first = usable.next()?;
+        if first.synced {
+            return Some(first);
+        }
+        Some(usable.find(|l| l.synced).unwrap_or(first))
+    }
+
+    /// Index of the line sung at `position` seconds: the last line whose
+    /// offset-adjusted start has passed. `None` for unsynced lyrics or before the first line.
+    #[must_use]
+    pub fn current_line(&self, position: f64) -> Option<usize> {
+        if !self.synced {
+            return None;
+        }
+        let offset = self.offset.unwrap_or(0);
+        let now_ms = position * 1000.0;
+        self.line.iter().rposition(|l| {
+            l.start
+                .is_some_and(|s| f64::from(s.saturating_sub(offset)) <= now_ms)
+        })
+    }
+}
+
+/// Payload of `getLyricsBySongId`.
+#[derive(Debug, Deserialize)]
+pub struct LyricsListData {
+    /// The `lyricsList` result object; absent when the song has no lyrics.
+    #[serde(rename = "lyricsList", default)]
+    pub lyrics_list: LyricsList,
+}
+
+/// Lyrics tracks inside `getLyricsBySongId`.
+#[derive(Debug, Default, Deserialize)]
+pub struct LyricsList {
+    /// One entry per lyrics track (language or synced/unsynced variant).
+    #[serde(rename = "structuredLyrics", default)]
+    pub structured_lyrics: Vec<Lyrics>,
+}
+
+/// Payload of the legacy `getLyrics`.
+#[derive(Debug, Default, Deserialize)]
+pub struct LegacyLyricsData {
+    /// The `lyrics` result object; empty when nothing matched.
+    #[serde(default)]
+    pub lyrics: LegacyLyrics,
+}
+
+/// Plain-text lyrics body of the legacy `getLyrics`.
+#[derive(Debug, Default, Deserialize)]
+pub struct LegacyLyrics {
+    /// Lyrics text, newline separated.
+    #[serde(default)]
+    pub value: String,
+}
+
 /// Error object returned when a Subsonic call fails.
 #[derive(Debug, Deserialize)]
 pub struct ApiError {

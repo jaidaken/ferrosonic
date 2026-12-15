@@ -5,6 +5,7 @@ pub mod cover_art;
 pub mod footer;
 pub mod header;
 pub mod layout;
+pub mod lyrics;
 pub mod pages;
 pub mod playlist_picker;
 pub mod quit_prompt;

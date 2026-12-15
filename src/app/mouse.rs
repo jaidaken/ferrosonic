@@ -38,6 +38,7 @@ impl App {
         };
         let layout = state.client.layout.clone();
         let page = state.client.page;
+        let lyrics_open = state.client.lyrics.open;
         let duration = state.daemon.now_playing.duration;
         let _ = state;
         drop(cs);
@@ -53,7 +54,7 @@ impl App {
                             daemon: &ds,
                             client: &mut cs,
                         };
-                        state.client.page = tab_page;
+                        state.client.switch_page(tab_page);
                     }
                     HeaderRegion::PrevButton => {
                         return self
@@ -126,6 +127,10 @@ impl App {
                     }
                 }
             }
+            return Ok(());
+        }
+
+        if lyrics_open {
             return Ok(());
         }
 
@@ -290,6 +295,10 @@ impl App {
             daemon: &ds,
             client: &mut cs,
         };
+        if state.client.lyrics.open {
+            state.client.lyrics.scroll_by(3, true);
+            return Ok(());
+        }
         match state.client.page {
             Page::Library => {
                 if state.client.artists.focus == 0 {
@@ -349,6 +358,10 @@ impl App {
             daemon: &ds,
             client: &mut cs,
         };
+        if state.client.lyrics.open {
+            state.client.lyrics.scroll_by(3, false);
+            return Ok(());
+        }
         match state.client.page {
             Page::Library => {
                 if state.client.artists.focus == 0 {

@@ -77,6 +77,7 @@ pub fn draw(
     };
 
     let (content_left, content_right) = match state.client.page {
+        _ if state.client.lyrics.open => (None, None),
         Page::Library | Page::Playlists => {
             let panes =
                 Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
@@ -110,6 +111,7 @@ pub fn draw(
     }
 
     match state.client.page {
+        _ if state.client.lyrics.open => super::lyrics::render(frame, content_area, state),
         Page::QuickPlay => pages::songs::render(frame, content_area, state),
         Page::Library => pages::library::render(frame, content_area, state),
         Page::Queue => pages::queue::render(frame, content_area, state),
@@ -142,6 +144,7 @@ pub fn draw(
     let footer = Footer::new(state.client.page, colors)
         .sample_rate(state.daemon.now_playing.sample_rate)
         .repeat_mode(state.client.settings_state.repeat_mode)
+        .lyrics_open(state.client.lyrics.open)
         .notification(state.client.notification.as_ref());
     frame.render_widget(footer, footer_area);
 

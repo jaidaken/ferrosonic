@@ -12,6 +12,7 @@ mod input_server;
 mod input_settings;
 mod input_songs;
 pub mod lifecycle;
+pub mod lyrics;
 pub mod models;
 mod mouse;
 mod mouse_library;
@@ -492,6 +493,7 @@ impl App {
             }
             self.read_cava_output().await;
             self.tick_post().await;
+            self.poll_lyrics().await;
         }
         Ok(())
     }

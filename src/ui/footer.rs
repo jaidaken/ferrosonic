@@ -17,6 +17,7 @@ pub struct Footer<'a> {
     sample_rate: Option<u32>,
     notification: Option<&'a Notification>,
     repeat_mode: crate::config::RepeatMode,
+    lyrics_open: bool,
     colors: ThemeColors,
 }
 
@@ -29,6 +30,7 @@ impl<'a> Footer<'a> {
             sample_rate: None,
             notification: None,
             repeat_mode: crate::config::RepeatMode::Off,
+            lyrics_open: false,
             colors,
         }
     }
@@ -54,6 +56,13 @@ impl<'a> Footer<'a> {
         self
     }
 
+    /// Builder: the lyrics view covers the page, so show its keys.
+    #[must_use]
+    pub const fn lyrics_open(mut self, open: bool) -> Self {
+        self.lyrics_open = open;
+        self
+    }
+
     fn global_keybinds(&self) -> Vec<(String, String)> {
         let repeat_label = format!("Repeat ({})", self.repeat_mode.label());
         // `n: Star playing` is shown on the page row next to
@@ -64,6 +73,7 @@ impl<'a> Footer<'a> {
             ("p/Space".into(), "Pause".into()),
             ("h".into(), "Prev".into()),
             ("l".into(), "Next".into()),
+            ("y".into(), "Lyrics".into()),
             ("r".into(), repeat_label),
             ("-/+".into(), "Volume".into()),
             ("Shift+T".into(), "Shuffle library".into()),
@@ -77,6 +87,9 @@ impl<'a> Footer<'a> {
 
     fn page_keybinds(&self) -> Vec<(String, String)> {
         let s = |k: &str, d: &str| (k.to_string(), d.to_string());
+        if self.lyrics_open {
+            return vec![s("y/Esc", "Close lyrics"), s("j/k", "Scroll")];
+        }
         match self.page {
             Page::QuickPlay => vec![
                 s("n", "Star playing"),

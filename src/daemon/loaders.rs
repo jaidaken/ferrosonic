@@ -175,6 +175,22 @@ impl DaemonCore {
         }
     }
 
+    /// Lyrics of a song from the server; `None` when it has none or is not configured.
+    ///
+    /// # Errors
+    /// Returns an `Error` if the server request fails.
+    pub async fn get_lyrics(
+        self: &Arc<Self>,
+        id: &str,
+        artist: &str,
+        title: &str,
+    ) -> Result<Option<crate::subsonic::models::Lyrics>, crate::error::Error> {
+        let Some(client) = self.subsonic.read().await.clone() else {
+            return Ok(None);
+        };
+        Ok(client.get_lyrics(id, artist, title).await?)
+    }
+
     /// Drop all cached cover art so the next fetch re-pulls from the server,
     /// picking up artwork changed there. Called on a library refresh (which the
     /// TUI runs at startup) and whenever the queue is replaced.
