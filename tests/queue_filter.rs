@@ -10,6 +10,8 @@ use ferrosonic::subsonic::models::Child;
 use serial_test::serial;
 use tokio::sync::broadcast::Receiver;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 fn rated(id: &str, rating: Option<u8>) -> Child {
     let mut s = song(id, id);
     s.user_rating = rating;
@@ -54,10 +56,10 @@ fn mixed() -> Vec<Child> {
     ]
 }
 
-fn write_cfg(dir: &std::path::Path, body: &str) -> Config {
+fn write_cfg(dir: &std::path::Path, body: &str) -> Result<Config, Box<dyn std::error::Error>> {
     let p = dir.join("config.toml");
-    ferrosonic::io_util::atomic_write_bytes(&p, body.as_bytes()).unwrap();
-    Config::load_from_file(&p).unwrap()
+    ferrosonic::io_util::atomic_write_bytes(&p, body.as_bytes())?;
+    Ok(Config::load_from_file(&p)?)
 }
 
 #[test]
@@ -69,45 +71,48 @@ fn config_defaults_to_no_rules_and_enabled() {
 }
 
 #[test]
-fn config_loads_rules_and_skips_unparsable_ones() {
-    let dir = tempfile::tempdir().unwrap();
+fn config_loads_rules_and_skips_unparsable_ones() -> R {
+    let dir = tempfile::tempdir()?;
     let c = write_cfg(
         dir.path(),
         "QueueFilter = [\"rating <= 1\", \"nonsense\", \"genre = Podcast\"]\n",
-    );
+    )?;
     assert_eq!(c.queue_filter.len(), 3);
     assert_eq!(c.queue_rules().len(), 2);
+    Ok(())
 }
 
 #[test]
-fn config_switch_off_keeps_rules_but_yields_none() {
-    let dir = tempfile::tempdir().unwrap();
+fn config_switch_off_keeps_rules_but_yields_none() -> R {
+    let dir = tempfile::tempdir()?;
     let c = write_cfg(
         dir.path(),
         "QueueFilterEnabled = false\nQueueFilter = [\"rating <= 1\"]\n",
-    );
+    )?;
     assert_eq!(c.queue_filter, vec!["rating <= 1".to_string()]);
     assert!(c.queue_rules().is_empty());
+    Ok(())
 }
 
 #[test]
-fn config_save_round_trips_rules_including_unparsable() {
-    let dir = tempfile::tempdir().unwrap();
+fn config_save_round_trips_rules_including_unparsable() -> R {
+    let dir = tempfile::tempdir()?;
     let mut c = Config::new();
     c.base_url = "https://x".into();
     c.queue_filter = vec!["rating <= 1".into(), "typo here".into()];
     let p = dir.path().join("c.toml");
-    c.save_to_file(&p).unwrap();
-    let text = std::fs::read_to_string(&p).unwrap();
+    c.save_to_file(&p)?;
+    let text = std::fs::read_to_string(&p)?;
     assert!(text.contains("QueueFilter = ["), "{text}");
-    let back = Config::load_from_file(&p).unwrap();
+    let back = Config::load_from_file(&p)?;
     assert_eq!(back.queue_filter, c.queue_filter);
     assert!(back.queue_filter_enabled);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn append_drops_matching_songs_and_reports_count() {
+async fn append_drops_matching_songs_and_reports_count() -> R {
     let td = TestDaemon::new().await;
     set_rules(&td, &["rating <= 1"]).await;
     let mut rx = td.core.subscribe();
@@ -117,18 +122,18 @@ async fn append_drops_matching_songs_and_reports_count() {
             songs: mixed(),
             mode: EnqueueMode::Append,
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await, ["good", "unrated"]);
     assert_eq!(
         next_notification(&mut rx).await,
         Some(("Queue filter skipped 2 songs".to_string(), false))
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn insert_after_drops_matching_songs() {
+async fn insert_after_drops_matching_songs() -> R {
     let td = TestDaemon::new().await;
     set_rules(&td, &["rating = 1"]).await;
     {
@@ -141,14 +146,14 @@ async fn insert_after_drops_matching_songs() {
             songs: mixed(),
             mode: EnqueueMode::InsertAfter(0),
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await, ["head", "good", "unrated", "tail"]);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn single_song_add_bypasses_the_filter() {
+async fn single_song_add_bypasses_the_filter() -> R {
     let td = TestDaemon::new().await;
     set_rules(&td, &["rating <= 1"]).await;
     let mut rx = td.core.subscribe();
@@ -158,15 +163,15 @@ async fn single_song_add_bypasses_the_filter() {
             songs: vec![rated("only", Some(1))],
             mode: EnqueueMode::Append,
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await, ["only"]);
     assert_eq!(next_notification(&mut rx).await, None);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn replace_drops_matches_and_start_follows_first_survivor() {
+async fn replace_drops_matches_and_start_follows_first_survivor() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_ping().await;
     td.fake_subsonic
@@ -179,8 +184,7 @@ async fn replace_drops_matches_and_start_follows_first_survivor() {
             songs: mixed(),
             mode: EnqueueMode::Replace { play_from: Some(0) },
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await, ["good", "unrated"]);
     let s = td.state.read().await;
     assert_eq!(s.queue_position, Some(0));
@@ -188,11 +192,12 @@ async fn replace_drops_matches_and_start_follows_first_survivor() {
         s.now_playing.song.as_ref().map(|x| x.id.as_str()),
         Some("good")
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn play_picked_keeps_the_chosen_song_and_filters_the_rest() {
+async fn play_picked_keeps_the_chosen_song_and_filters_the_rest() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_ping().await;
     td.fake_subsonic
@@ -205,8 +210,7 @@ async fn play_picked_keeps_the_chosen_song_and_filters_the_rest() {
             songs: mixed(),
             mode: EnqueueMode::PlayPicked(3),
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await, ["good", "unrated", "bad2"]);
     let s = td.state.read().await;
     assert_eq!(s.queue_position, Some(2));
@@ -214,11 +218,12 @@ async fn play_picked_keeps_the_chosen_song_and_filters_the_rest() {
         s.now_playing.song.as_ref().map(|x| x.id.as_str()),
         Some("bad2")
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn replace_with_everything_filtered_leaves_queue_and_warns() {
+async fn replace_with_everything_filtered_leaves_queue_and_warns() -> R {
     let td = TestDaemon::new().await;
     set_rules(&td, &["rating <= 1"]).await;
     {
@@ -232,8 +237,7 @@ async fn replace_with_everything_filtered_leaves_queue_and_warns() {
             songs: vec![rated("a", Some(1)), rated("b", Some(1))],
             mode: EnqueueMode::Replace { play_from: Some(0) },
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await, ["keep"]);
     assert_eq!(
         next_notification(&mut rx).await,
@@ -242,11 +246,12 @@ async fn replace_with_everything_filtered_leaves_queue_and_warns() {
             true
         ))
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn disabled_switch_lets_everything_through() {
+async fn disabled_switch_lets_everything_through() -> R {
     let td = TestDaemon::new().await;
     set_rules(&td, &["rating <= 1"]).await;
     td.state.write().await.config.queue_filter_enabled = false;
@@ -256,14 +261,14 @@ async fn disabled_switch_lets_everything_through() {
             songs: mixed(),
             mode: EnqueueMode::Append,
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await.len(), 4);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn no_rules_leaves_bulk_add_untouched() {
+async fn no_rules_leaves_bulk_add_untouched() -> R {
     let td = TestDaemon::new().await;
     let client = InProcessClient::new(td.core.clone());
     client
@@ -271,14 +276,14 @@ async fn no_rules_leaves_bulk_add_untouched() {
             songs: songs("s", 5),
             mode: EnqueueMode::Append,
         })
-        .await
-        .unwrap();
+        .await?;
     assert_eq!(queue_ids(&td).await.len(), 5);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn auto_continue_skips_matching_songs_and_reports() {
+async fn auto_continue_skips_matching_songs_and_reports() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_random_rated(&[("r1", Some(1)), ("r5", Some(5)), ("r0", None)])
@@ -300,8 +305,7 @@ async fn auto_continue_skips_matching_songs_and_reports() {
             tokio::task::yield_now().await;
         }
     })
-    .await
-    .expect("auto-continue did not extend queue");
+    .await?;
     assert_eq!(queue_ids(&td).await, ["last", "r5", "r0"]);
     assert_eq!(
         next_notification(&mut rx).await,
@@ -310,11 +314,12 @@ async fn auto_continue_skips_matching_songs_and_reports() {
             false
         ))
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn auto_continue_with_everything_filtered_stops_with_error() {
+async fn auto_continue_with_everything_filtered_stops_with_error() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_random_rated(&[("r1", Some(1)), ("r2", Some(1))])
@@ -328,10 +333,13 @@ async fn auto_continue_with_everything_filtered_stops_with_error() {
     }
     let mut rx = td.core.subscribe();
     let _ = td.core.advance_auto().await;
-    let (msg, is_error) = next_notification(&mut rx).await.expect("notification");
+    let (msg, is_error) = next_notification(&mut rx)
+        .await
+        .ok_or("a notification arrives")?;
     assert!(is_error);
     assert!(msg.contains("queue filter skipped all"), "{msg}");
     assert_eq!(queue_ids(&td).await, ["last"]);
+    Ok(())
 }
 
 #[tokio::test]

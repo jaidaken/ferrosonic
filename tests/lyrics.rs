@@ -18,6 +18,8 @@ use serde_json::json;
 use serial_test::serial;
 use std::time::Duration;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 fn synced(starts: &[i32], offset: Option<i32>) -> Lyrics {
     Lyrics {
         lang: "eng".into(),
@@ -51,41 +53,42 @@ fn plain(n: usize) -> Lyrics {
 // parsing
 
 #[test]
-fn parses_synced_structured_lyrics() {
+fn parses_synced_structured_lyrics() -> R {
     let l: Lyrics = serde_json::from_value(json!({
         "displayArtist": "A", "displayTitle": "T", "lang": "eng", "offset": -100, "synced": true,
         "line": [{"start": 0, "value": "one"}, {"start": 1500, "value": "two"}]
-    }))
-    .unwrap();
+    }))?;
     assert!(l.synced);
     assert_eq!(l.offset, Some(-100));
     assert_eq!(l.line.len(), 2);
     assert_eq!(l.line[1].start, Some(1500));
     assert_eq!(l.line[1].value, "two");
+    Ok(())
 }
 
 #[test]
-fn parses_unsynced_structured_lyrics_without_start() {
+fn parses_unsynced_structured_lyrics_without_start() -> R {
     let l: Lyrics = serde_json::from_value(json!({
         "lang": "und", "synced": false,
         "line": [{"value": "a"}, {"value": "b"}]
-    }))
-    .unwrap();
+    }))?;
     assert!(!l.synced);
     assert_eq!(l.offset, None);
     assert!(l.line.iter().all(|x| x.start.is_none()));
+    Ok(())
 }
 
 #[test]
-fn lyrics_round_trip_through_ipc_json() {
+fn lyrics_round_trip_through_ipc_json() -> R {
     let l = synced(&[0, 900], Some(50));
-    let back: Lyrics = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+    let back: Lyrics = serde_json::from_str(&serde_json::to_string(&l)?)?;
     assert_eq!(back, l);
+    Ok(())
 }
 
 #[test]
-fn from_plain_keeps_lines_and_rejects_blank_text() {
-    let l = Lyrics::from_plain("a\r\nb\n\nc").unwrap();
+fn from_plain_keeps_lines_and_rejects_blank_text() -> R {
+    let l = Lyrics::from_plain("a\r\nb\n\nc").ok_or("text with lines gives lyrics")?;
     assert!(!l.synced);
     assert_eq!(
         l.line.iter().map(|x| x.value.as_str()).collect::<Vec<_>>(),
@@ -93,20 +96,23 @@ fn from_plain_keeps_lines_and_rejects_blank_text() {
     );
     assert!(Lyrics::from_plain("").is_none());
     assert!(Lyrics::from_plain("  \n \n").is_none());
+    Ok(())
 }
 
 #[test]
-fn best_of_prefers_synced_and_skips_empty_tracks() {
+fn best_of_prefers_synced_and_skips_empty_tracks() -> R {
     let empty = Lyrics {
         synced: true,
         ..Lyrics::default()
     };
-    let got = Lyrics::best_of(vec![empty, plain(2), synced(&[0], None)]).unwrap();
+    let got = Lyrics::best_of(vec![empty, plain(2), synced(&[0], None)])
+        .ok_or("a non-empty track wins")?;
     assert!(got.synced);
-    let got = Lyrics::best_of(vec![plain(3), plain(2)]).unwrap();
+    let got = Lyrics::best_of(vec![plain(3), plain(2)]).ok_or("the longer plain track wins")?;
     assert_eq!(got.line.len(), 3);
     assert!(Lyrics::best_of(vec![Lyrics::default()]).is_none());
     assert!(Lyrics::best_of(Vec::new()).is_none());
+    Ok(())
 }
 
 // line selection
@@ -145,13 +151,13 @@ fn unsynced_and_nan_positions_have_no_current_line() {
 
 // fetch path
 
-async fn client(fake: &FakeSubsonic) -> SubsonicClient {
-    SubsonicClient::new(&fake.url(), "test", &"test".into()).unwrap()
+async fn client(fake: &FakeSubsonic) -> Result<SubsonicClient, Box<dyn std::error::Error>> {
+    Ok(SubsonicClient::new(&fake.url(), "test", &"test".into())?)
 }
 
 #[tokio::test]
 #[serial]
-async fn song_lyrics_extension_selects_structured_lookup() {
+async fn song_lyrics_extension_selects_structured_lookup() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
     fake.expect_lyrics_by_song_id(json!([
@@ -161,11 +167,10 @@ async fn song_lyrics_extension_selects_structured_lookup() {
     .await;
     fake.expect_legacy_lyrics("legacy").await;
     let got = client(&fake)
-        .await
+        .await?
         .get_lyrics("s1", "Art", "Tit")
-        .await
-        .unwrap()
-        .unwrap();
+        .await?
+        .ok_or("lyrics returned")?;
     assert!(got.synced, "the synced track wins");
     assert_eq!(got.line[0].value, "timed");
     assert_eq!(fake.request_count("getLyricsBySongId").await, 1);
@@ -174,28 +179,28 @@ async fn song_lyrics_extension_selects_structured_lookup() {
     let q = reqs
         .iter()
         .find(|r| r.url.path() == "/rest/getLyricsBySongId")
-        .unwrap()
+        .ok_or("getLyricsBySongId request received")?
         .url
         .query()
         .unwrap_or_default()
         .to_string();
     assert!(q.contains("id=s1"), "song id sent; was {q}");
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn without_the_extension_the_legacy_lookup_sends_artist_and_title() {
+async fn without_the_extension_the_legacy_lookup_sends_artist_and_title() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_open_subsonic_extensions(&["playbackReport"])
         .await;
     fake.expect_legacy_lyrics("first\nsecond").await;
     fake.expect_lyrics_by_song_id(json!([])).await;
     let got = client(&fake)
-        .await
+        .await?
         .get_lyrics("s1", "Art ist", "Tit")
-        .await
-        .unwrap()
-        .unwrap();
+        .await?
+        .ok_or("lyrics returned")?;
     assert!(!got.synced);
     assert_eq!(got.line.len(), 2);
     assert_eq!(fake.request_count("getLyricsBySongId").await, 0);
@@ -203,7 +208,7 @@ async fn without_the_extension_the_legacy_lookup_sends_artist_and_title() {
     let q = reqs
         .iter()
         .find(|r| r.url.path() == "/rest/getLyrics")
-        .unwrap()
+        .ok_or("getLyrics request received")?
         .url
         .query()
         .unwrap_or_default()
@@ -212,48 +217,51 @@ async fn without_the_extension_the_legacy_lookup_sends_artist_and_title() {
         q.contains("artist=Art%20ist") && q.contains("title=Tit"),
         "artist and title sent; was {q}"
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn a_server_without_the_extension_call_falls_back_to_legacy() {
+async fn a_server_without_the_extension_call_falls_back_to_legacy() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_error("getOpenSubsonicExtensions", 70, "unknown")
         .await;
     fake.expect_legacy_lyrics("only text").await;
     let got = client(&fake)
-        .await
+        .await?
         .get_lyrics("s1", "A", "T")
-        .await
-        .unwrap();
-    assert_eq!(got.unwrap().line[0].value, "only text");
+        .await?
+        .ok_or("legacy lyrics returned")?;
+    assert_eq!(got.line[0].value, "only text");
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn the_extension_probe_runs_once_per_client() {
+async fn the_extension_probe_runs_once_per_client() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_open_subsonic_extensions(&["songLyrics"]).await;
     fake.expect_lyrics_by_song_id(json!([])).await;
-    let c = client(&fake).await;
-    assert!(c.get_lyrics("a", "", "").await.unwrap().is_none());
-    assert!(c.clone().get_lyrics("b", "", "").await.unwrap().is_none());
+    let c = client(&fake).await?;
+    assert!(c.get_lyrics("a", "", "").await?.is_none());
+    assert!(c.clone().get_lyrics("b", "", "").await?.is_none());
     assert_eq!(fake.request_count("getOpenSubsonicExtensions").await, 1);
     assert_eq!(fake.request_count("getLyricsBySongId").await, 2);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn legacy_lookup_with_no_text_is_none() {
+async fn legacy_lookup_with_no_text_is_none() -> R {
     let fake = FakeSubsonic::start().await;
     fake.expect_open_subsonic_extensions(&[]).await;
     fake.expect_legacy_lyrics("").await;
     assert!(client(&fake)
-        .await
+        .await?
         .get_lyrics("s1", "A", "T")
-        .await
-        .unwrap()
+        .await?
         .is_none());
+    Ok(())
 }
 
 // view state
@@ -452,23 +460,24 @@ async fn a_failed_fetch_is_recorded_as_failed() {
 
 #[tokio::test]
 #[serial]
-async fn y_toggles_the_view_and_a_page_key_closes_it() {
+async fn y_toggles_the_view_and_a_page_key_closes_it() -> R {
     let fake = FakeSubsonic::start().await;
     let (mut app, _dir) = app_on(&fake).await;
-    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('y'))).await?;
     assert!(app.client_state.read().await.lyrics.open);
-    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('y'))).await?;
     assert!(!app.client_state.read().await.lyrics.open);
-    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
-    app.handle_key(key(KeyCode::Char('2'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('y'))).await?;
+    app.handle_key(key(KeyCode::Char('2'))).await?;
     let cs = app.client_state.read().await;
     assert!(!cs.lyrics.open, "page switch closes the view");
     assert_eq!(cs.page, Page::Queue);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn the_open_view_scrolls_and_closes_through_the_keymap() {
+async fn the_open_view_scrolls_and_closes_through_the_keymap() -> R {
     let fake = FakeSubsonic::start().await;
     let (mut app, _dir) = app_on(&fake).await;
     let mut cfg = KeysConfig::new();
@@ -477,24 +486,25 @@ async fn the_open_view_scrolls_and_closes_through_the_keymap() {
     let (map, warnings) = Keymap::from_config(&cfg);
     assert!(warnings.is_empty(), "{warnings:?}");
     app.client_state.write().await.keymap = std::sync::Arc::new(map);
-    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('y'))).await?;
     assert!(
         !app.client_state.read().await.lyrics.open,
         "old key is free"
     );
-    app.handle_key(key(KeyCode::F(7))).await.unwrap();
+    app.handle_key(key(KeyCode::F(7))).await?;
     assert!(app.client_state.read().await.lyrics.open);
-    app.handle_key(key(KeyCode::Char('x'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('x'))).await?;
     assert_eq!(app.client_state.read().await.lyrics.scroll, 1);
-    app.handle_key(key(KeyCode::Char('j'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('j'))).await?;
     assert_eq!(app.client_state.read().await.lyrics.scroll, 1, "j unbound");
-    app.handle_key(key(KeyCode::Esc)).await.unwrap();
+    app.handle_key(key(KeyCode::Esc)).await?;
     assert!(!app.client_state.read().await.lyrics.open);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn page_keys_do_nothing_behind_the_open_view() {
+async fn page_keys_do_nothing_behind_the_open_view() -> R {
     let fake = FakeSubsonic::start().await;
     let (mut app, _dir) = app_on(&fake).await;
     {
@@ -507,19 +517,20 @@ async fn page_keys_do_nothing_behind_the_open_view() {
         cs.page = Page::Queue;
         cs.queue_state.selected = Some(0);
     }
-    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
-    app.handle_key(key(KeyCode::Char('d'))).await.unwrap();
+    app.handle_key(key(KeyCode::Char('y'))).await?;
+    app.handle_key(key(KeyCode::Char('d'))).await?;
     assert_eq!(
         app.daemon_state.read().await.queue.len(),
         2,
         "d must not remove"
     );
     assert_eq!(app.client_state.read().await.queue_state.selected, Some(0));
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn mouse_wheel_scrolls_the_open_view() {
+async fn mouse_wheel_scrolls_the_open_view() -> R {
     let fake = FakeSubsonic::start().await;
     let (mut app, _dir) = app_on(&fake).await;
     app.client_state.write().await.lyrics.open_view();
@@ -529,14 +540,11 @@ async fn mouse_wheel_scrolls_the_open_view() {
         row: 5,
         modifiers: KeyModifiers::NONE,
     };
-    app.handle_mouse(wheel(MouseEventKind::ScrollDown))
-        .await
-        .unwrap();
+    app.handle_mouse(wheel(MouseEventKind::ScrollDown)).await?;
     assert_eq!(app.client_state.read().await.lyrics.scroll, 3);
-    app.handle_mouse(wheel(MouseEventKind::ScrollUp))
-        .await
-        .unwrap();
+    app.handle_mouse(wheel(MouseEventKind::ScrollUp)).await?;
     assert_eq!(app.client_state.read().await.lyrics.scroll, 0);
+    Ok(())
 }
 
 // render
@@ -561,17 +569,17 @@ fn view(lyrics: Option<LyricsLoad>) -> (DaemonState, ClientState) {
 }
 
 #[test]
-fn synced_view_keeps_the_current_line_centred_and_highlighted() {
+fn synced_view_keeps_the_current_line_centred_and_highlighted() -> R {
     let starts: Vec<i32> = (0..40).map(|i| i * 1000).collect();
     let (mut daemon, mut client) = view(Some(LyricsLoad::Ready(synced(&starts, None))));
     daemon.now_playing.position = 20.5;
     let c = *client.settings_state.theme_colors();
     let s = render_styled(W, H, &daemon, &mut client);
-    let cur = s.row_of("<<20>>").expect("current line drawn");
+    let cur = s.row_of("<<20>>").ok_or("lyric row rendered")?;
     assert_eq!(cur, FIRST_ROW + INNER / 2, "current line sits mid-view");
     assert!(s.row_has_fg(cur, c.playing));
-    assert!(s.row_has_fg(s.row_of("<<19>>").unwrap(), c.played));
-    assert!(s.row_has_fg(s.row_of("<<21>>").unwrap(), c.song));
+    assert!(s.row_has_fg(s.row_of("<<19>>").ok_or("lyric row rendered")?, c.played));
+    assert!(s.row_has_fg(s.row_of("<<21>>").ok_or("lyric row rendered")?, c.song));
     assert!(
         s.row_of("<<10>>").is_none(),
         "lines above the window are gone"
@@ -580,26 +588,29 @@ fn synced_view_keeps_the_current_line_centred_and_highlighted() {
         s.text().contains("Lyrics - Test Artist - Tune"),
         "title names the song"
     );
+    Ok(())
 }
 
 #[test]
-fn before_the_first_line_nothing_is_highlighted_and_the_first_line_waits_mid_view() {
+fn before_the_first_line_nothing_is_highlighted_and_the_first_line_waits_mid_view() -> R {
     let (mut daemon, mut client) = view(Some(LyricsLoad::Ready(synced(&[5000, 9000], None))));
     daemon.now_playing.position = 1.0;
     let c = *client.settings_state.theme_colors();
     let s = render_styled(W, H, &daemon, &mut client);
-    let first = s.row_of("<<00>>").unwrap();
+    let first = s.row_of("<<00>>").ok_or("lyric row rendered")?;
     assert_eq!(first, FIRST_ROW + INNER / 2);
     assert!(!s.row_has_fg(first, c.playing));
+    Ok(())
 }
 
 #[test]
-fn offset_moves_the_highlight_in_the_render() {
+fn offset_moves_the_highlight_in_the_render() -> R {
     let (mut daemon, mut client) = view(Some(LyricsLoad::Ready(synced(&[0, 10_000], Some(2000)))));
     daemon.now_playing.position = 8.0;
     let c = *client.settings_state.theme_colors();
     let s = render_styled(W, H, &daemon, &mut client);
-    assert!(s.row_has_fg(s.row_of("<<01>>").unwrap(), c.playing));
+    assert!(s.row_has_fg(s.row_of("<<01>>").ok_or("lyric row rendered")?, c.playing));
+    Ok(())
 }
 
 #[test]

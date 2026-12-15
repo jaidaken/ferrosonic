@@ -15,6 +15,8 @@ use ferrosonic::ipc::{DaemonEvent, InProcessClient};
 use serial_test::serial;
 use tokio::sync::broadcast;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 async fn wait_for_queue_len(ds: &SharedDaemonState, want: usize) -> usize {
     for _ in 0..200 {
         let len = ds.read().await.queue.len();
@@ -28,7 +30,7 @@ async fn wait_for_queue_len(ds: &SharedDaemonState, want: usize) -> usize {
 
 #[tokio::test]
 #[serial]
-async fn queue_event_reaches_the_tui_state_and_a_closed_stream_ends_the_pump() {
+async fn queue_event_reaches_the_tui_state_and_a_closed_stream_ends_the_pump() -> R {
     let td = TestDaemon::new().await;
     let client: Arc<dyn DaemonClient> = Arc::new(InProcessClient::new(td.core.clone()));
     let ds = new_shared_daemon_state(Config::new());
@@ -44,21 +46,18 @@ async fn queue_event_reaches_the_tui_state_and_a_closed_stream_ends_the_pump() {
     tx.send(DaemonEvent::QueueChanged {
         queue: songs("q", 2),
         position: Some(1),
-    })
-    .expect("the pump subscribes");
+    })?;
 
     assert_eq!(wait_for_queue_len(&ds, 2).await, 2);
     assert_eq!(ds.read().await.queue_position, Some(1));
     drop(tx);
-    tokio::time::timeout(Duration::from_secs(5), pump)
-        .await
-        .expect("the pump ends when the stream closes")
-        .expect("pump task joins");
+    tokio::time::timeout(Duration::from_secs(5), pump).await??;
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn lagged_stream_is_repaired_from_a_daemon_snapshot() {
+async fn lagged_stream_is_repaired_from_a_daemon_snapshot() -> R {
     let td = TestDaemon::new().await;
     {
         let mut s = td.state.write().await;
@@ -82,8 +81,7 @@ async fn lagged_stream_is_repaired_from_a_daemon_snapshot() {
         tx.send(DaemonEvent::Notification {
             message: format!("n{i}"),
             is_error: false,
-        })
-        .expect("the pump subscribes");
+        })?;
     }
 
     assert_eq!(
@@ -93,4 +91,5 @@ async fn lagged_stream_is_repaired_from_a_daemon_snapshot() {
     );
     assert_eq!(ds.read().await.queue_position, Some(2));
     pump.abort();
+    Ok(())
 }

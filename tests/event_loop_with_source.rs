@@ -12,6 +12,8 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use serial_test::serial;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 fn key_event(code: KeyCode) -> Event {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);
     k.kind = KeyEventKind::Press;
@@ -37,41 +39,38 @@ async fn build_app() -> AppFixture {
 
 #[tokio::test]
 #[serial]
-async fn loop_terminates_when_q_event_arrives() {
+async fn loop_terminates_when_q_event_arrives() -> R {
     let mut fx = build_app().await;
     let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(backend)?;
     let (tx, mut source) = ChannelEventSource::new();
-    tx.send(key_event(KeyCode::Char('q'))).await.unwrap();
+    tx.send(key_event(KeyCode::Char('q'))).await?;
 
     tokio::time::timeout(
         Duration::from_secs(2),
         fx.app.run_with_source(&mut terminal, &mut source),
     )
-    .await
-    .expect("loop should terminate quickly after q")
-    .expect("loop returns Ok");
+    .await??;
 
     assert!(fx.app.should_quit().await);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn loop_processes_f_key_before_quit() {
+async fn loop_processes_f_key_before_quit() -> R {
     let mut fx = build_app().await;
     let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(backend)?;
     let (tx, mut source) = ChannelEventSource::new();
-    tx.send(key_event(KeyCode::F(2))).await.unwrap();
-    tx.send(key_event(KeyCode::Char('q'))).await.unwrap();
+    tx.send(key_event(KeyCode::F(2))).await?;
+    tx.send(key_event(KeyCode::Char('q'))).await?;
 
     tokio::time::timeout(
         Duration::from_secs(2),
         fx.app.run_with_source(&mut terminal, &mut source),
     )
-    .await
-    .expect("loop should terminate")
-    .unwrap();
+    .await??;
 
     let cs = fx.app.client_state.read().await;
     assert_eq!(
@@ -79,46 +78,43 @@ async fn loop_processes_f_key_before_quit() {
         Page::Queue,
         "F2 must switch to Queue before q quits"
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn loop_handles_multiple_navigation_events() {
+async fn loop_handles_multiple_navigation_events() -> R {
     let mut fx = build_app().await;
     let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(backend)?;
     let (tx, mut source) = ChannelEventSource::new();
-    tx.send(key_event(KeyCode::F(6))).await.unwrap();
-    tx.send(key_event(KeyCode::Down)).await.unwrap();
-    tx.send(key_event(KeyCode::Down)).await.unwrap();
-    tx.send(key_event(KeyCode::Char('q'))).await.unwrap();
+    tx.send(key_event(KeyCode::F(6))).await?;
+    tx.send(key_event(KeyCode::Down)).await?;
+    tx.send(key_event(KeyCode::Down)).await?;
+    tx.send(key_event(KeyCode::Char('q'))).await?;
 
     tokio::time::timeout(
         Duration::from_secs(2),
         fx.app.run_with_source(&mut terminal, &mut source),
     )
-    .await
-    .expect("loop should terminate")
-    .unwrap();
+    .await??;
 
     let cs = fx.app.client_state.read().await;
     assert_eq!(cs.page, Page::Settings);
     assert!(cs.settings_state.selected_field >= 2);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn loop_redraws_each_tick() {
+async fn loop_redraws_each_tick() -> R {
     let mut fx = build_app().await;
     let backend = TestBackend::new(40, 10);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(backend)?;
     let (tx, mut source) = ChannelEventSource::new();
-    tx.send(key_event(KeyCode::Char('q'))).await.unwrap();
+    tx.send(key_event(KeyCode::Char('q'))).await?;
 
-    fx.app
-        .run_with_source(&mut terminal, &mut source)
-        .await
-        .unwrap();
+    fx.app.run_with_source(&mut terminal, &mut source).await?;
 
     let buf = terminal.backend().buffer();
     let total_cells = buf.area.width as usize * buf.area.height as usize;
@@ -132,24 +128,23 @@ async fn loop_redraws_each_tick() {
         non_empty,
         total_cells
     );
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn loop_returns_ok_when_quit_via_state_flag() {
+async fn loop_returns_ok_when_quit_via_state_flag() -> R {
     let mut fx = build_app().await;
     let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(backend)?;
     let (_tx, mut source) = ChannelEventSource::new();
     {
         let mut cs = fx.app.client_state.write().await;
         cs.should_quit = true;
     }
-    fx.app
-        .run_with_source(&mut terminal, &mut source)
-        .await
-        .unwrap();
+    fx.app.run_with_source(&mut terminal, &mut source).await?;
     assert!(fx.app.should_quit().await);
+    Ok(())
 }
 
 /// Event source standing in for crossterm reading a closed terminal: `next` never returns.

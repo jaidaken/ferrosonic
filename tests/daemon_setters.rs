@@ -7,115 +7,127 @@ use ferrosonic::cava_view::CavaView;
 use ferrosonic::config::RepeatMode;
 use serial_test::serial;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 #[tokio::test]
 #[serial]
-async fn set_theme_persists_and_emits() {
+async fn set_theme_persists_and_emits() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_theme("MyTheme").await.unwrap();
+    td.core.set_theme("MyTheme").await?;
     let s = td.state.read().await;
     assert_eq!(s.config.theme, "MyTheme");
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_cava_enabled_persists() {
+async fn set_cava_enabled_persists() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_cava_enabled(true).await.unwrap();
+    td.core.set_cava_enabled(true).await?;
     let s = td.state.read().await;
     assert!(s.config.cava);
     drop(s);
-    td.core.set_cava_enabled(false).await.unwrap();
+    td.core.set_cava_enabled(false).await?;
     let s = td.state.read().await;
     assert!(!s.config.cava);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_daemon_enabled_persists() {
+async fn set_daemon_enabled_persists() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_daemon_enabled(true).await.unwrap();
+    td.core.set_daemon_enabled(true).await?;
     assert!(td.state.read().await.config.daemon);
-    td.core.set_daemon_enabled(false).await.unwrap();
+    td.core.set_daemon_enabled(false).await?;
     assert!(!td.state.read().await.config.daemon);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_auto_continue_persists() {
+async fn set_auto_continue_persists() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_auto_continue(true).await.unwrap();
+    td.core.set_auto_continue(true).await?;
     assert!(td.state.read().await.config.auto_continue);
-    td.core.set_auto_continue(false).await.unwrap();
+    td.core.set_auto_continue(false).await?;
     assert!(!td.state.read().await.config.auto_continue);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_notifications_persists() {
+async fn set_notifications_persists() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_notifications(false).await.unwrap();
+    td.core.set_notifications(false).await?;
     assert!(!td.state.read().await.config.notifications);
-    td.core.set_notifications(true).await.unwrap();
+    td.core.set_notifications(true).await?;
     assert!(td.state.read().await.config.notifications);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_queue_filter_enabled_persists() {
+async fn set_queue_filter_enabled_persists() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_queue_filter_enabled(false).await.unwrap();
+    td.core.set_queue_filter_enabled(false).await?;
     assert!(!td.state.read().await.config.queue_filter_enabled);
-    td.core.set_queue_filter_enabled(true).await.unwrap();
+    td.core.set_queue_filter_enabled(true).await?;
     assert!(td.state.read().await.config.queue_filter_enabled);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_repeat_mode_persists_and_broadcasts() {
+async fn set_repeat_mode_persists_and_broadcasts() -> R {
     let td = TestDaemon::new().await;
     let mut rx = td.core.subscribe();
-    td.core.set_repeat_mode(RepeatMode::All).await.unwrap();
+    td.core.set_repeat_mode(RepeatMode::All).await?;
     assert_eq!(td.state.read().await.config.repeat_mode, RepeatMode::All);
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await;
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_cover_art_enabled_persists() {
+async fn set_cover_art_enabled_persists() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_cover_art_enabled(false).await.unwrap();
+    td.core.set_cover_art_enabled(false).await?;
     assert!(!td.state.read().await.config.cover_art);
-    td.core.set_cover_art_enabled(true).await.unwrap();
+    td.core.set_cover_art_enabled(true).await?;
     assert!(td.state.read().await.config.cover_art);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_cover_art_size_clamps_to_range() {
+async fn set_cover_art_size_clamps_to_range() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_cover_art_size(2).await.unwrap();
+    td.core.set_cover_art_size(2).await?;
     assert_eq!(td.state.read().await.config.cover_art_size, 8);
-    td.core.set_cover_art_size(99).await.unwrap();
+    td.core.set_cover_art_size(99).await?;
     assert_eq!(td.state.read().await.config.cover_art_size, 24);
-    td.core.set_cover_art_size(16).await.unwrap();
+    td.core.set_cover_art_size(16).await?;
     assert_eq!(td.state.read().await.config.cover_art_size, 16);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_cava_size_clamps_to_range() {
+async fn set_cava_size_clamps_to_range() -> R {
     let td = TestDaemon::new().await;
-    td.core.set_cava_size(2).await.unwrap();
+    td.core.set_cava_size(2).await?;
     assert_eq!(td.state.read().await.config.cava_size, 10);
-    td.core.set_cava_size(255).await.unwrap();
+    td.core.set_cava_size(255).await?;
     assert_eq!(td.state.read().await.config.cava_size, 80);
-    td.core.set_cava_size(40).await.unwrap();
+    td.core.set_cava_size(40).await?;
     assert_eq!(td.state.read().await.config.cava_size, 40);
+    Ok(())
 }
 
 #[tokio::test]
 #[serial]
-async fn set_cava_view_persists_and_clamps() {
+async fn set_cava_view_persists_and_clamps() -> R {
     let td = TestDaemon::new().await;
     let view = CavaView {
         bands: 64,
@@ -123,7 +135,7 @@ async fn set_cava_view_persists_and_clamps() {
         high_hz: 12000,
         axes: true,
     };
-    td.core.set_cava_view(view).await.unwrap();
+    td.core.set_cava_view(view).await?;
     assert_eq!(td.state.read().await.config.cava_view(), view);
     td.core
         .set_cava_view(CavaView {
@@ -132,13 +144,13 @@ async fn set_cava_view_persists_and_clamps() {
             high_hz: 999_999,
             axes: false,
         })
-        .await
-        .unwrap();
+        .await?;
     let c = td.state.read().await.config.clone();
     assert_eq!(
         (c.cava_bands, c.cava_low_freq, c.cava_high_freq, c.cava_axes),
         (8, 10, 20000, false)
     );
+    Ok(())
 }
 
 #[tokio::test]
@@ -227,18 +239,16 @@ async fn snapshot_returns_current_state() {
 
 #[tokio::test]
 #[serial]
-async fn broadcast_queue_changed_emits_event() {
+async fn broadcast_queue_changed_emits_event() -> R {
     let td = TestDaemon::new().await;
     let mut rx = td.core.subscribe();
     td.core.broadcast_queue_changed().await;
-    let evt = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
-        .await
-        .expect("broadcast_queue_changed must emit within 500ms")
-        .expect("event channel must yield event");
+    let evt = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv()).await??;
     assert!(matches!(
         evt,
         ferrosonic::ipc::protocol::DaemonEvent::QueueChanged { .. }
     ));
+    Ok(())
 }
 
 #[tokio::test]

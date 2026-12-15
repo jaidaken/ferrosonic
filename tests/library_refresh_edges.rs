@@ -13,6 +13,8 @@ use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::{DaemonEvent, InProcessClient};
 use serial_test::serial;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 async fn mount_refresh_endpoints(td: &TestDaemon) {
     td.fake_subsonic.expect_artists(&["Artist"]).await;
     td.fake_subsonic.expect_music_folders(&[]).await;
@@ -123,7 +125,7 @@ async fn failed_artist_fetch_during_a_reload_is_not_cached_as_empty() {
 
 #[tokio::test]
 #[serial]
-async fn sort_changed_during_an_album_list_reload_is_applied_to_the_new_list() {
+async fn sort_changed_during_an_album_list_reload_is_applied_to_the_new_list() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_album_list2_slow(&[("a1", "Alpha", 2001), ("a2", "Beta", 1999)], 400)
@@ -158,10 +160,7 @@ async fn sort_changed_during_an_album_list_reload_is_applied_to_the_new_list() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     app.client_state.write().await.artists.album_sort = AlbumSort::ReleaseDate;
-    tokio::time::timeout(std::time::Duration::from_secs(10), reload)
-        .await
-        .expect("reload finishes")
-        .expect("reload task joins");
+    tokio::time::timeout(std::time::Duration::from_secs(10), reload).await??;
 
     let cs = app.client_state.read().await;
     let names: Vec<&str> = cs.artists.albums.iter().map(|a| a.name.as_str()).collect();
@@ -170,6 +169,7 @@ async fn sort_changed_during_an_album_list_reload_is_applied_to_the_new_list() {
         ["Beta", "Alpha"],
         "sorted by release date, oldest first"
     );
+    Ok(())
 }
 
 #[tokio::test]
@@ -231,7 +231,7 @@ async fn album_list_with_no_selection_selects_the_first_album_after_a_reload() {
 
 #[tokio::test]
 #[serial]
-async fn cover_fetched_across_a_reset_is_not_served_from_the_cache() {
+async fn cover_fetched_across_a_reset_is_not_served_from_the_cache() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_get_cover_art_slow("al-9", vec![1, 2, 3], 300)
@@ -245,10 +245,7 @@ async fn cover_fetched_across_a_reset_is_not_served_from_the_cache() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     td.core.invalidate_library_caches().await;
-    let first = tokio::time::timeout(std::time::Duration::from_secs(10), fetch)
-        .await
-        .expect("fetch finishes")
-        .expect("fetch task joins");
+    let first = tokio::time::timeout(std::time::Duration::from_secs(10), fetch).await??;
     assert_eq!(first, [1, 2, 3], "the caller still gets its reply");
 
     td.core.get_cover_art("al-9", 512).await;
@@ -257,4 +254,5 @@ async fn cover_fetched_across_a_reset_is_not_served_from_the_cache() {
         2,
         "art fetched before the reset must be fetched again, not served from the cache"
     );
+    Ok(())
 }

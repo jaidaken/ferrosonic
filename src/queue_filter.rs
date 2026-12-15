@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_per_field() {
+    fn matches_per_field() -> Result<(), Box<dyn std::error::Error>> {
         let s = song(Some(2), "The Band", "Rock", 1995, 200);
         let table = [
             ("rating = 2", true),
@@ -256,13 +256,14 @@ mod tests {
             ("duration > 200", false),
         ];
         for (line, want) in table {
-            let rule = Rule::parse(line).expect(line);
+            let rule = Rule::parse(line)?;
             assert_eq!(rule.matches(&s), want, "{line}");
         }
+        Ok(())
     }
 
     #[test]
-    fn missing_fields_never_match() {
+    fn missing_fields_never_match() -> Result<(), Box<dyn std::error::Error>> {
         let bare = Child::default();
         for line in [
             "rating = 1",
@@ -273,8 +274,9 @@ mod tests {
             "duration < 99999",
             "duration > 0",
         ] {
-            assert!(!Rule::parse(line).expect(line).matches(&bare), "{line}");
+            assert!(!Rule::parse(line)?.matches(&bare), "{line}");
         }
+        Ok(())
     }
 
     #[test]

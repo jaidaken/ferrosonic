@@ -13,9 +13,11 @@ use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::InProcessClient;
 use serial_test::serial;
 
+type R = Result<(), Box<dyn std::error::Error>>;
+
 #[tokio::test]
 #[serial]
-async fn library_reset_reloads_the_expanded_artist_in_process() {
+async fn library_reset_reloads_the_expanded_artist_in_process() -> R {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_get_artist("ar-1", "Artist", &["First Album"])
@@ -56,10 +58,8 @@ async fn library_reset_reloads_the_expanded_artist_in_process() {
     assert_eq!(names, ["First Album"], "the reset reloads the open artist");
 
     td.core.request_shutdown();
-    tokio::time::timeout(Duration::from_secs(5), listener)
-        .await
-        .expect("listener stops on shutdown")
-        .expect("listener task joins");
+    tokio::time::timeout(Duration::from_secs(5), listener).await??;
+    Ok(())
 }
 
 #[tokio::test]
