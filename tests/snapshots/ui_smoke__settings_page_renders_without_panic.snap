@@ -1,6 +1,5 @@
 ---
 source: tests/ui_smoke.rs
-assertion_line: 64
 expression: frame
 ---
  F1 Library  │  F2 Queue  │  F3 Quick Play  │  F4             ⏮︎   ⏵︎   ⏸︎   ⏹︎   ⏭︎ 
@@ -11,6 +10,10 @@ expression: frame
 │Now Playing                                                                   │
 │  Cava Visualizer   Off (cava not found)                                      │
 │  Cava Size         N/A                                                       │
+│  Cava Bands        N/A                                                       │
+│  Cava Low Freq     N/A                                                       │
+│  Cava High Freq    N/A                                                       │
+│  Cava Axes         N/A                                                       │
 │  Cover Art         Off                                                       │
 │  Cover Art Size    16 rows                                                   │
 │                                                                              │
@@ -18,10 +21,6 @@ expression: frame
 │  Repeat            Off                                                       │
 │  Auto-continue     Off                                                       │
 │  Scrobble          On                                                        │
-│                                                                              │
-│System                                                                        │
-│  Daemon            On                                                        │
-│  Notifications     On                                                        │
 │← → or Enter to change theme (auto-saves)                                     │
 └──────────────────────────────────────────────────────────────────────────────┘
                                                                                 

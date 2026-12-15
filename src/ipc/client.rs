@@ -168,6 +168,7 @@ impl DaemonClient for InProcessClient {
             DaemonRequest::SetTheme(name) => ok_response(core.set_theme(&name).await),
             DaemonRequest::SetCavaEnabled(on) => ok_response(core.set_cava_enabled(on).await),
             DaemonRequest::SetCavaSize(sz) => ok_response(core.set_cava_size(sz).await),
+            DaemonRequest::SetCavaView(view) => ok_response(core.set_cava_view(view).await),
             DaemonRequest::SetDaemonEnabled(on) => ok_response(core.set_daemon_enabled(on).await),
             DaemonRequest::SetAutoContinue(on) => ok_response(core.set_auto_continue(on).await),
             DaemonRequest::SetScrobble(on) => ok_response(core.set_scrobble(on).await),

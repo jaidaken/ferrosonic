@@ -31,6 +31,10 @@ fn arb_config() -> impl Strategy<Value = Config> {
             0u8..=100,
             any::<Option<i64>>(),
             any::<bool>(),
+            any::<u16>(),
+            any::<u32>(),
+            any::<u32>(),
+            any::<bool>(),
         ),
     )
         .prop_map(
@@ -53,6 +57,10 @@ fn arb_config() -> impl Strategy<Value = Config> {
                     volume,
                     music_folder_id,
                     music_folder_chosen,
+                    cava_bands,
+                    cava_low_freq,
+                    cava_high_freq,
+                    cava_axes,
                 ),
             )| Config {
                 base_url,
@@ -64,6 +72,10 @@ fn arb_config() -> impl Strategy<Value = Config> {
                 theme,
                 cava,
                 cava_size,
+                cava_bands,
+                cava_low_freq,
+                cava_high_freq,
+                cava_axes,
                 daemon,
                 auto_continue,
                 repeat_mode,
@@ -91,6 +103,10 @@ fn config_round_trips_through_toml() {
             tmp.flush().unwrap();
             let parsed = Config::load_from_file(tmp.path()).unwrap();
             prop_assert_eq!(parsed.cava_size, c.cava_size);
+            prop_assert_eq!(parsed.cava_bands, c.cava_bands);
+            prop_assert_eq!(parsed.cava_low_freq, c.cava_low_freq);
+            prop_assert_eq!(parsed.cava_high_freq, c.cava_high_freq);
+            prop_assert_eq!(parsed.cava_axes, c.cava_axes);
             prop_assert_eq!(parsed.cover_art_size, c.cover_art_size);
             prop_assert_eq!(parsed.repeat_mode, c.repeat_mode);
             prop_assert_eq!(parsed.cava, c.cava);

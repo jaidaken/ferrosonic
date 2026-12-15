@@ -160,6 +160,8 @@ pub enum DaemonRequest {
     SetCavaEnabled(bool),
     /// Set the cava visualizer height in rows.
     SetCavaSize(u8),
+    /// Set the visualiser band count, frequency range and axes.
+    SetCavaView(crate::cava_view::CavaView),
     /// Takes effect on the next TUI launch; the running daemon is unaffected.
     SetDaemonEnabled(bool),
     /// Enable or disable auto-continue past the end of the queue.

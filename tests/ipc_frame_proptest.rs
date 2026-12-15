@@ -1,5 +1,6 @@
 //! Property tests for IPC frame round-trip across many variants.
 
+use ferrosonic::cava_view::CavaView;
 use ferrosonic::ipc::frame::{read_frame, write_frame, Frame};
 use ferrosonic::ipc::protocol::{DaemonRequest, DaemonResponse, EnqueueMode};
 use proptest::prelude::*;
@@ -10,6 +11,17 @@ fn arb_enqueue_mode() -> impl Strategy<Value = EnqueueMode> {
         Just(EnqueueMode::Append),
         (0usize..10000).prop_map(EnqueueMode::InsertAfter),
     ]
+}
+
+fn arb_cava_view() -> impl Strategy<Value = CavaView> {
+    (any::<u16>(), any::<u32>(), any::<u32>(), any::<bool>()).prop_map(
+        |(bands, low_hz, high_hz, axes)| CavaView {
+            bands,
+            low_hz,
+            high_hz,
+            axes,
+        },
+    )
 }
 
 fn arb_request() -> impl Strategy<Value = DaemonRequest> {
@@ -41,6 +53,7 @@ fn arb_request() -> impl Strategy<Value = DaemonRequest> {
         any::<String>().prop_map(DaemonRequest::LoadPlaylist),
         any::<bool>().prop_map(DaemonRequest::SetCavaEnabled),
         any::<u8>().prop_map(DaemonRequest::SetCavaSize),
+        arb_cava_view().prop_map(DaemonRequest::SetCavaView),
         any::<bool>().prop_map(DaemonRequest::SetDaemonEnabled),
         any::<bool>().prop_map(DaemonRequest::SetAutoContinue),
         any::<bool>().prop_map(DaemonRequest::SetCoverArtEnabled),

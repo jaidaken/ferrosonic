@@ -39,8 +39,8 @@ async fn down_advances_through_all_fields_then_caps() {
     }
     let cs = fx.app.client_state.read().await;
     assert_eq!(
-        cs.settings_state.selected_field, 9,
-        "field index should cap at SETTINGS_FIELD_COUNT - 1 = 9"
+        cs.settings_state.selected_field, 13,
+        "field index should cap at SETTINGS_FIELD_COUNT - 1 = 13"
     );
 }
 
@@ -60,7 +60,7 @@ async fn up_reduces_to_zero_then_caps() {
 async fn enter_on_repeat_mode_field_cycles_repeat() {
     use ferrosonic::config::RepeatMode;
     let mut fx = build_app().await;
-    for _ in 0..5 {
+    for _ in 0..9 {
         fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
     }
     let before = fx.app.client_state.read().await.settings_state.repeat_mode;
@@ -95,7 +95,7 @@ async fn left_arrow_on_cava_size_decrements() {
 #[serial]
 async fn right_arrow_on_cover_art_size_increments_step_two() {
     let mut fx = build_app().await;
-    for _ in 0..4 {
+    for _ in 0..8 {
         fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
     }
     let before = fx

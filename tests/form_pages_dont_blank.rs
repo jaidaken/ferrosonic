@@ -33,7 +33,7 @@ fn settings_not_blank_with_visualizer_active() {
     enable_visualizer(&mut client);
     let frame = render(80, 30, &daemon, &mut client);
     assert!(
-        frame.contains("Theme") && frame.contains("Daemon"),
+        frame.contains("Theme") && frame.contains("Cava Visualizer"),
         "settings page blanked with the visualizer on:\n{frame}"
     );
 }
@@ -79,7 +79,7 @@ fn settings_clips_rows_that_do_not_fit_instead_of_overflowing() {
 #[test]
 fn settings_scrolls_to_keep_the_selected_row_visible() {
     let (daemon, mut client) = state(Page::Settings);
-    client.settings_state.selected_field = 8; // Daemon, the last row
+    client.settings_state.selected_field = 12; // Daemon, the last row but one
     let frame = render(80, 14, &daemon, &mut client);
     assert!(
         frame.contains("Daemon"),

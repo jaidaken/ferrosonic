@@ -192,6 +192,8 @@ pub struct SettingsState {
     pub cava_enabled: bool,
     /// Cava visualizer height in rows.
     pub cava_size: u8,
+    /// Visualiser band count, frequency range and axes.
+    pub cava_view: crate::cava_view::CavaView,
     /// Takes effect on next TUI launch.
     pub daemon_enabled: bool,
     /// Auto-continue with random songs when the queue ends. Daemon fetches a fresh batch and keeps playing.
@@ -216,6 +218,7 @@ impl Default for SettingsState {
             theme_index: 0,
             cava_enabled: false,
             cava_size: 40,
+            cava_view: crate::cava_view::CavaView::default(),
             daemon_enabled: true,
             auto_continue: false,
             repeat_mode: crate::config::RepeatMode::Off,

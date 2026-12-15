@@ -104,7 +104,8 @@ pub fn draw(
     frame.render_widget(header, header_area);
 
     if let Some(cava_rect) = cava_area {
-        let cava_widget = CavaWidget::new(&state.client.cava_screen);
+        let cava_widget = CavaWidget::new(&state.client.cava_screen)
+            .with_view(state.client.settings_state.cava_view, colors.muted);
         frame.render_widget(cava_widget, cava_rect);
     }
 

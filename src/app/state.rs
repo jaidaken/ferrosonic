@@ -189,6 +189,7 @@ pub fn new_shared_client_state(config: &Config) -> SharedClientState {
     client.server_state.password = config.password.clone();
     client.settings_state.cava_enabled = config.cava;
     client.settings_state.cava_size = config.cava_size.clamp(10, 80);
+    client.settings_state.cava_view = config.cava_view();
     client.settings_state.daemon_enabled = config.daemon;
     client.settings_state.auto_continue = config.auto_continue;
     client.settings_state.repeat_mode = config.repeat_mode;

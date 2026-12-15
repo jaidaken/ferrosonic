@@ -58,6 +58,12 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
     } else {
         "N/A".into()
     };
+    let view = settings.cava_view;
+    let cava_extra = |text: String| if cava_ok { text } else { "N/A".into() };
+    let bands_val = cava_extra(view.bands_text());
+    let low_val = cava_extra(format!("{} Hz", view.low_hz));
+    let high_val = cava_extra(format!("{} Hz", view.high_hz));
+    let axes_val = cava_extra(if view.axes { "On" } else { "Off" }.to_string());
     let cover_val = if settings.cover_art { "On" } else { "Off" }.to_string();
     let cover_size_val = format!("{} rows", settings.cover_art_size);
     let repeat_val = match settings.repeat_mode {
@@ -96,43 +102,63 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
             idx: 2,
         },
         Item::Row {
+            label: "Cava Bands",
+            value: bands_val,
+            idx: 3,
+        },
+        Item::Row {
+            label: "Cava Low Freq",
+            value: low_val,
+            idx: 4,
+        },
+        Item::Row {
+            label: "Cava High Freq",
+            value: high_val,
+            idx: 5,
+        },
+        Item::Row {
+            label: "Cava Axes",
+            value: axes_val,
+            idx: 6,
+        },
+        Item::Row {
             label: "Cover Art",
             value: cover_val,
-            idx: 3,
+            idx: 7,
         },
         Item::Row {
             label: "Cover Art Size",
             value: cover_size_val,
-            idx: 4,
+            idx: 8,
         },
         Item::Gap,
         Item::Heading("Playback"),
         Item::Row {
             label: "Repeat",
             value: repeat_val,
-            idx: 5,
+            idx: 9,
         },
         Item::Row {
             label: "Auto-continue",
             value: auto_val,
-            idx: 6,
+            idx: 10,
         },
         Item::Row {
             label: "Scrobble",
             value: scrobble_val,
-            idx: 7,
+            idx: 11,
         },
         Item::Gap,
         Item::Heading("System"),
         Item::Row {
             label: "Daemon",
             value: daemon_val,
-            idx: 8,
+            idx: 12,
         },
         Item::Row {
             label: "Notifications",
             value: notifications_val,
-            idx: 9,
+            idx: 13,
         },
     ];
 
@@ -177,7 +203,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
 }
 
 /// Help-line text for the selected settings field. Indices MUST track the
-/// `Item::Row { idx }` order in `render`: 7 Scrobble, 8 Daemon, 9 Notifications.
+/// `Item::Row { idx }` order in `render`: 11 Scrobble, 12 Daemon, 13 Notifications.
 // Each setting's cava-ok/not-installed cases kept adjacent; merging would split setting 2.
 #[allow(clippy::match_same_arms)]
 const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
@@ -187,13 +213,20 @@ const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
         1 => "cava is not installed on this system",
         2 if cava_ok => "← → to adjust cava size (10%-80%, step 5)",
         2 => "cava is not installed on this system",
-        3 => "← → or Enter to toggle cover art in the now-playing section",
-        4 => "← → to adjust now-playing height when art is visible (8-24 rows, step 2)",
-        5 => "← → or Enter to cycle repeat mode (off / one / all)",
-        6 => "← → or Enter to toggle auto-continue (random songs when queue ends)",
-        7 => "← → or Enter to toggle scrobbling (report plays to the server)",
-        8 => "← → or Enter to toggle background daemon (takes effect on next launch)",
-        9 => "← → or Enter to toggle desktop notifications on track change",
+        3 if cava_ok => "← → to set the band count (Auto, or 8-256 in steps of 8)",
+        4 if cava_ok => "← → to set the lowest frequency shown (10 Hz-500 Hz)",
+        5 if cava_ok => "← → to set the highest frequency shown (2 kHz-20 kHz)",
+        6 if cava_ok => {
+            "← → or Enter to toggle axes (level is relative to the loudest bar, not dB)"
+        }
+        3..=6 => "cava is not installed on this system",
+        7 => "← → or Enter to toggle cover art in the now-playing section",
+        8 => "← → to adjust now-playing height when art is visible (8-24 rows, step 2)",
+        9 => "← → or Enter to cycle repeat mode (off / one / all)",
+        10 => "← → or Enter to toggle auto-continue (random songs when queue ends)",
+        11 => "← → or Enter to toggle scrobbling (report plays to the server)",
+        12 => "← → or Enter to toggle background daemon (takes effect on next launch)",
+        13 => "← → or Enter to toggle desktop notifications on track change",
         _ => "",
     }
 }
@@ -259,23 +292,23 @@ mod tests {
     #[test]
     fn help_text_tracks_each_field_index() {
         assert!(
-            settings_help_text(6, true).contains("auto-continue"),
-            "idx 6 is Auto-continue"
+            settings_help_text(10, true).contains("auto-continue"),
+            "idx 10 is Auto-continue"
         );
         assert!(
-            settings_help_text(7, true).contains("scrobbling"),
-            "idx 7 is Scrobble, not the daemon row"
+            settings_help_text(11, true).contains("scrobbling"),
+            "idx 11 is Scrobble, not the daemon row"
         );
         assert!(
-            settings_help_text(8, true).contains("daemon"),
-            "idx 8 is Daemon"
+            settings_help_text(12, true).contains("daemon"),
+            "idx 12 is Daemon"
         );
         assert!(
-            settings_help_text(9, true).contains("notifications"),
-            "idx 9 is Desktop Notifications"
+            settings_help_text(13, true).contains("notifications"),
+            "idx 13 is Desktop Notifications"
         );
         assert_eq!(
-            settings_help_text(10, true),
+            settings_help_text(14, true),
             "",
             "no field beyond Notifications"
         );
@@ -286,5 +319,9 @@ mod tests {
         assert!(settings_help_text(1, true).contains("cava visualizer"));
         assert!(settings_help_text(1, false).contains("not installed"));
         assert!(settings_help_text(2, false).contains("not installed"));
+        for sel in 3..=6 {
+            assert!(settings_help_text(sel, false).contains("not installed"));
+            assert!(!settings_help_text(sel, true).contains("not installed"));
+        }
     }
 }

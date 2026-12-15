@@ -3,6 +3,7 @@
 mod common;
 
 use common::TestDaemon;
+use ferrosonic::cava_view::CavaView;
 use ferrosonic::config::RepeatMode;
 use serial_test::serial;
 
@@ -100,6 +101,34 @@ async fn set_cava_size_clamps_to_range() {
     assert_eq!(td.state.read().await.config.cava_size, 80);
     td.core.set_cava_size(40).await.unwrap();
     assert_eq!(td.state.read().await.config.cava_size, 40);
+}
+
+#[tokio::test]
+#[serial]
+async fn set_cava_view_persists_and_clamps() {
+    let td = TestDaemon::new().await;
+    let view = CavaView {
+        bands: 64,
+        low_hz: 50,
+        high_hz: 12000,
+        axes: true,
+    };
+    td.core.set_cava_view(view).await.unwrap();
+    assert_eq!(td.state.read().await.config.cava_view(), view);
+    td.core
+        .set_cava_view(CavaView {
+            bands: 3,
+            low_hz: 1,
+            high_hz: 999_999,
+            axes: false,
+        })
+        .await
+        .unwrap();
+    let c = td.state.read().await.config.clone();
+    assert_eq!(
+        (c.cava_bands, c.cava_low_freq, c.cava_high_freq, c.cava_axes),
+        (8, 10, 20000, false)
+    );
 }
 
 #[tokio::test]

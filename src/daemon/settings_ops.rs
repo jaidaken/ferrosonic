@@ -246,6 +246,27 @@ impl DaemonCore {
         Ok(())
     }
 
+    /// Persist the visualiser bands, frequency range and axes, clamped to the supported ranges.
+    ///
+    /// # Errors
+    /// Returns an `Error` if persisting the config or a follow-up server request fails.
+    pub async fn set_cava_view(
+        self: &Arc<Self>,
+        view: crate::cava_view::CavaView,
+    ) -> Result<(), Error> {
+        let view = view.clamped();
+        {
+            let mut state = self.state.write().await;
+            state.config.cava_bands = view.bands;
+            state.config.cava_low_freq = view.low_hz;
+            state.config.cava_high_freq = view.high_hz;
+            state.config.cava_axes = view.axes;
+            state.config.save_default().map_err(Error::Config)?;
+        }
+        self.emit_config_changed().await;
+        Ok(())
+    }
+
     /// Persist the cava size, clamped to 10-80 rows.
     ///
     /// # Errors

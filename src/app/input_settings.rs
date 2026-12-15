@@ -9,6 +9,10 @@ enum SettingChange {
     Theme,
     Cava,
     CavaSize,
+    CavaBands,
+    CavaLowFreq,
+    CavaHighFreq,
+    CavaAxes,
     CoverArt,
     CoverArtSize,
     Repeat,
@@ -18,7 +22,7 @@ enum SettingChange {
     Notifications,
 }
 
-const SETTINGS_FIELD_COUNT: usize = 10;
+const SETTINGS_FIELD_COUNT: usize = 14;
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -67,6 +71,7 @@ impl App {
             theme_name,
             cava_enabled,
             cava_size,
+            cava_view,
             cover_art,
             cover_art_size,
             repeat_mode,
@@ -88,6 +93,7 @@ impl App {
                 s.theme_name().to_string(),
                 s.cava_enabled,
                 s.cava_size,
+                s.cava_view,
                 s.cover_art,
                 s.cover_art_size,
                 s.repeat_mode,
@@ -103,6 +109,10 @@ impl App {
             SettingChange::Theme => DaemonRequest::SetTheme(theme_name),
             SettingChange::Cava => DaemonRequest::SetCavaEnabled(cava_enabled),
             SettingChange::CavaSize => DaemonRequest::SetCavaSize(cava_size),
+            SettingChange::CavaBands
+            | SettingChange::CavaLowFreq
+            | SettingChange::CavaHighFreq
+            | SettingChange::CavaAxes => DaemonRequest::SetCavaView(cava_view),
             SettingChange::CoverArt => DaemonRequest::SetCoverArtEnabled(cover_art),
             SettingChange::CoverArtSize => DaemonRequest::SetCoverArtSize(cover_art_size),
             SettingChange::Repeat => DaemonRequest::SetRepeatMode(repeat_mode),
@@ -128,7 +138,7 @@ impl App {
         match change {
             SettingChange::Cava => {
                 if cava_enabled {
-                    self.start_cava(&gradient, &h_gradient, cava_h);
+                    self.start_cava(&gradient, &h_gradient, cava_h, cava_view);
                 } else if cava_running {
                     self.stop_cava();
                     let ds = self.daemon_state.read().await;
@@ -140,9 +150,14 @@ impl App {
                     state.client.cava_screen.clear();
                 }
             }
-            SettingChange::Theme | SettingChange::CavaSize => {
+            SettingChange::Theme
+            | SettingChange::CavaSize
+            | SettingChange::CavaBands
+            | SettingChange::CavaLowFreq
+            | SettingChange::CavaHighFreq
+            | SettingChange::CavaAxes => {
                 if cava_enabled {
-                    self.start_cava(&gradient, &h_gradient, cava_h);
+                    self.start_cava(&gradient, &h_gradient, cava_h, cava_view);
                 }
             }
             SettingChange::CoverArt
@@ -191,11 +206,42 @@ fn adjust_setting(
                 Some(SettingChange::CavaSize)
             }
         }
-        3 => {
+        3 if cava_ok => {
+            let new = s.cava_view.step_bands(step);
+            if new == s.cava_view.bands {
+                None
+            } else {
+                s.cava_view.bands = new;
+                Some(SettingChange::CavaBands)
+            }
+        }
+        4 if cava_ok => {
+            let new = s.cava_view.step_low(step);
+            if new == s.cava_view.low_hz {
+                None
+            } else {
+                s.cava_view.low_hz = new;
+                Some(SettingChange::CavaLowFreq)
+            }
+        }
+        5 if cava_ok => {
+            let new = s.cava_view.step_high(step);
+            if new == s.cava_view.high_hz {
+                None
+            } else {
+                s.cava_view.high_hz = new;
+                Some(SettingChange::CavaHighFreq)
+            }
+        }
+        6 if cava_ok => {
+            s.cava_view.axes = !s.cava_view.axes;
+            Some(SettingChange::CavaAxes)
+        }
+        7 => {
             s.cover_art = !s.cover_art;
             Some(SettingChange::CoverArt)
         }
-        4 => {
+        8 => {
             let cur = i32::from(s.cover_art_size);
             let new = crate::num::u8_sat((cur + step * 2).clamp(8, 24));
             if new == s.cover_art_size {
@@ -205,7 +251,7 @@ fn adjust_setting(
                 Some(SettingChange::CoverArtSize)
             }
         }
-        5 => {
+        9 => {
             // Left and right both cycle; left goes one back, right one forward.
             s.repeat_mode = if step < 0 {
                 match s.repeat_mode {
@@ -218,19 +264,19 @@ fn adjust_setting(
             };
             Some(SettingChange::Repeat)
         }
-        6 => {
+        10 => {
             s.auto_continue = !s.auto_continue;
             Some(SettingChange::AutoContinue)
         }
-        7 => {
+        11 => {
             s.scrobble = !s.scrobble;
             Some(SettingChange::Scrobble)
         }
-        8 => {
+        12 => {
             s.daemon_enabled = !s.daemon_enabled;
             Some(SettingChange::Daemon)
         }
-        9 => {
+        13 => {
             s.notifications = !s.notifications;
             Some(SettingChange::Notifications)
         }
@@ -243,6 +289,10 @@ fn change_message(s: &crate::app::state::SettingsState, change: SettingChange) -
         SettingChange::Theme => format!("Theme: {}", s.theme_name()),
         SettingChange::Cava => format!("Cava: {}", on_off(s.cava_enabled)),
         SettingChange::CavaSize => format!("Cava Size: {}%", s.cava_size),
+        SettingChange::CavaBands => format!("Cava Bands: {}", s.cava_view.bands_text()),
+        SettingChange::CavaLowFreq => format!("Cava Low Freq: {} Hz", s.cava_view.low_hz),
+        SettingChange::CavaHighFreq => format!("Cava High Freq: {} Hz", s.cava_view.high_hz),
+        SettingChange::CavaAxes => format!("Cava Axes: {}", on_off(s.cava_view.axes)),
         SettingChange::CoverArt => format!("Cover Art: {}", on_off(s.cover_art)),
         SettingChange::CoverArtSize => format!("Cover Art Size: {} rows", s.cover_art_size),
         SettingChange::Repeat => format!("Repeat: {}", s.repeat_mode.label()),

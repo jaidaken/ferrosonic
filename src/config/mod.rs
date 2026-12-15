@@ -24,6 +24,10 @@ pub const KNOWN_CONFIG_KEYS: &[&str] = &[
     "Theme",
     "Cava",
     "CavaSize",
+    "CavaBands",
+    "CavaLowFreq",
+    "CavaHighFreq",
+    "CavaAxes",
     "Daemon",
     "AutoContinue",
     "RepeatMode",
@@ -99,6 +103,22 @@ pub struct Config {
     /// Cava visualizer height in rows.
     #[serde(rename = "CavaSize", default = "Config::default_cava_size")]
     pub cava_size: u8,
+
+    /// Visualiser band count; 0 fills the width, otherwise 8..=256.
+    #[serde(rename = "CavaBands", default)]
+    pub cava_bands: u16,
+
+    /// Lowest visualiser frequency in Hz (10..=500).
+    #[serde(rename = "CavaLowFreq", default = "Config::default_cava_low_freq")]
+    pub cava_low_freq: u32,
+
+    /// Highest visualiser frequency in Hz (2000..=20000).
+    #[serde(rename = "CavaHighFreq", default = "Config::default_cava_high_freq")]
+    pub cava_high_freq: u32,
+
+    /// Draw a frequency axis under the visualiser and a level axis beside it.
+    #[serde(rename = "CavaAxes", default)]
+    pub cava_axes: bool,
 
     /// `false` forces standalone mode on next launch.
     #[serde(rename = "Daemon", default = "Config::default_daemon")]
@@ -178,6 +198,14 @@ struct ConfigOnDisk<'a> {
     cava: bool,
     #[serde(rename = "CavaSize")]
     cava_size: u8,
+    #[serde(rename = "CavaBands")]
+    cava_bands: u16,
+    #[serde(rename = "CavaLowFreq")]
+    cava_low_freq: u32,
+    #[serde(rename = "CavaHighFreq")]
+    cava_high_freq: u32,
+    #[serde(rename = "CavaAxes")]
+    cava_axes: bool,
     #[serde(rename = "Daemon")]
     daemon: bool,
     #[serde(rename = "AutoContinue")]
@@ -235,6 +263,10 @@ impl Config {
             theme: &self.theme,
             cava: self.cava,
             cava_size: self.cava_size,
+            cava_bands: self.cava_bands,
+            cava_low_freq: self.cava_low_freq,
+            cava_high_freq: self.cava_high_freq,
+            cava_axes: self.cava_axes,
             daemon: self.daemon,
             auto_continue: self.auto_continue,
             repeat_mode: self.repeat_mode,
@@ -367,6 +399,10 @@ impl Default for Config {
             theme: String::new(),
             cava: false,
             cava_size: Self::default_cava_size(),
+            cava_bands: 0,
+            cava_low_freq: Self::default_cava_low_freq(),
+            cava_high_freq: Self::default_cava_high_freq(),
+            cava_axes: false,
             daemon: Self::default_daemon(),
             auto_continue: false,
             repeat_mode: RepeatMode::Off,
@@ -387,6 +423,26 @@ impl Default for Config {
 impl Config {
     const fn default_cava_size() -> u8 {
         40
+    }
+
+    const fn default_cava_low_freq() -> u32 {
+        10
+    }
+
+    const fn default_cava_high_freq() -> u32 {
+        18000
+    }
+
+    /// The visualiser band, range and axes settings, clamped to supported values.
+    #[must_use]
+    pub fn cava_view(&self) -> crate::cava_view::CavaView {
+        crate::cava_view::CavaView {
+            bands: self.cava_bands,
+            low_hz: self.cava_low_freq,
+            high_hz: self.cava_high_freq,
+            axes: self.cava_axes,
+        }
+        .clamped()
     }
 
     const fn default_daemon() -> bool {
@@ -1026,6 +1082,49 @@ Password = "testpass"
         assert_eq!(c.cava_size, 40, "CavaSize falls back");
         assert_eq!(c.cover_art_size, 16, "CoverArtSize falls back");
         assert!(c.daemon, "Daemon defaults true");
+    }
+
+    #[test]
+    fn cava_view_keys_round_trip_and_clamp() -> Result<(), Box<dyn std::error::Error>> {
+        let toml = "CavaBands = 64\nCavaLowFreq = 50\nCavaHighFreq = 12000\nCavaAxes = true\n";
+        let mut file = NamedTempFile::new()?;
+        file.write_all(toml.as_bytes())?;
+        let c = Config::load_from_file(file.path())?;
+        let v = c.cava_view();
+        assert_eq!(
+            (v.bands, v.low_hz, v.high_hz, v.axes),
+            (64, 50, 12000, true)
+        );
+
+        let out = NamedTempFile::new()?;
+        c.save_to_file(out.path())?;
+        let back = Config::load_from_file(out.path())?;
+        assert_eq!(back.cava_view(), v);
+
+        let wild = Config {
+            cava_bands: 3,
+            cava_low_freq: 0,
+            cava_high_freq: 1,
+            ..Default::default()
+        };
+        let v = wild.cava_view();
+        assert_eq!((v.bands, v.low_hz, v.high_hz), (8, 10, 2000));
+        Ok(())
+    }
+
+    #[test]
+    fn cava_view_defaults_keep_the_current_look() -> Result<(), Box<dyn std::error::Error>> {
+        let c = Config::default();
+        let v = c.cava_view();
+        assert_eq!(
+            (v.bands, v.low_hz, v.high_hz, v.axes),
+            (0, 10, 18000, false)
+        );
+        let mut file = NamedTempFile::new()?;
+        file.write_all(b"BaseURL = \"x\"\n")?;
+        let c = Config::load_from_file(file.path())?;
+        assert_eq!(c.cava_view(), v, "absent keys fall back to the defaults");
+        Ok(())
     }
 
     #[test]
