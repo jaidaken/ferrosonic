@@ -201,14 +201,27 @@ mod tests {
 #[cfg(not(target_os = "linux"))]
 mod stub {
     /// No-op notifier on non-Linux targets (no freedesktop notifications).
+    #[derive(Default)]
     pub struct Notifier;
     impl Notifier {
-        pub fn new() -> Self {
+        /// Construct the no-op notifier.
+        #[must_use]
+        pub const fn new() -> Self {
             Self
         }
-        pub fn mark_if_changed(&self, _song_id: &str) -> bool {
+        /// Always false: there is no notification to send.
+        #[must_use]
+        pub const fn mark_if_changed(&self, _song_id: &str) -> bool {
             false
         }
-        pub async fn show(&self, _title: &str, _body: &str, _cover: Option<&[u8]>) {}
+        /// Does nothing; a ready future so callers `.await` it as on Linux.
+        pub fn show(
+            &self,
+            _title: &str,
+            _body: &str,
+            _cover: Option<&[u8]>,
+        ) -> std::future::Ready<()> {
+            std::future::ready(())
+        }
     }
 }
