@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use common::{song, FakeSubsonic, RecordingClient, TestDaemon};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ferrosonic::app::keys::Keymap;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, Page};
 use ferrosonic::app::App;
-use ferrosonic::config::Config;
+use ferrosonic::config::{Config, KeyValue, KeysConfig};
 use ferrosonic::daemon::state::PlaybackState;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::{DaemonEvent, DaemonRequest, InProcessClient};
@@ -265,6 +266,29 @@ async fn n_prefix_then_digit_rates_the_playing_song() -> R {
         app.client_state.read().await.page,
         Page::default(),
         "the digit rated, it did not switch page"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn rebound_prefix_keys_rate_and_the_old_ones_do_not() -> R {
+    let client = RecordingClient::new();
+    let mut app = App::with_remote_client(client.clone(), Config::new());
+    app.daemon_state.write().await.now_playing.song = Some(song("np", "Now"));
+    let mut cfg = KeysConfig::new();
+    cfg.insert("rate_playing".into(), KeyValue::One("f9".into()));
+    cfg.insert("rate_selected".into(), KeyValue::One("f10".into()));
+    let (map, warnings) = Keymap::from_config(&cfg);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    app.client_state.write().await.keymap = Arc::new(map);
+    press_all(&mut app, &[KeyCode::Char('N'), KeyCode::Char('4')]).await?;
+    press_all(&mut app, &[KeyCode::Char('*'), KeyCode::Char('4')]).await?;
+    assert!(rating_requests(&client.requests().await).is_empty());
+    press_all(&mut app, &[KeyCode::F(9), KeyCode::Char('2')]).await?;
+    assert_eq!(
+        rating_requests(&client.requests().await),
+        [("np".into(), 2)]
     );
     Ok(())
 }

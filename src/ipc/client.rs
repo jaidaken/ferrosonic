@@ -65,6 +65,7 @@ impl DaemonClient for InProcessClient {
                 Ok(DaemonResponse::Ok)
             }
             DaemonRequest::ShuffleLibrary => ok_response(core.shuffle_library().await),
+            DaemonRequest::PlayRandomAlbum => ok_response(core.play_random_album().await),
             DaemonRequest::MoveQueueItem { from, to } => {
                 core.move_queue_item(from, to).await;
                 Ok(DaemonResponse::Ok)

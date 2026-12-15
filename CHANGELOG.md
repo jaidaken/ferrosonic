@@ -43,12 +43,29 @@
   playing song and `y` or `Esc` closes it. Synced lyrics highlight the
   current line and keep it centred as the song plays, honouring the
   server's offset; plain lyrics scroll with `j` / `k` / `PgUp` / `PgDn` /
-  `Home` / `End` or the mouse wheel. On a server that advertises the
+  `Home` / `End` or the mouse wheel. The keys are the `lyrics`, `lyrics_close`,
+  `up`, `down`, `page_up`, `page_down`, `home` and `end` actions, and the rating
+  keys are the `rate_playing` and `rate_selected` actions, so `[keys]` rebinds
+  them; Page Up and Page Down move by the visible height. On a server that advertises the
   `songLyrics` OpenSubsonic extension (Navidrome serves `.lrc` files next
   to the audio this way) ferrosonic asks `getLyricsBySongId`; other servers
   get the legacy `getLyrics` by artist and title. Lyrics load once per song
   while the view is open, off the UI thread, and the last 32 songs stay
   cached.
+
+- **Random album key.** `Shift+A` picks one random album from the server
+  (`getAlbumList2` type `random`, honouring the chosen library), replaces the
+  queue with it and plays it from track 1.
+- **Page Up, Page Down, Home and End on every scrollable list.** Library tree,
+  album list and song pane, Queue, Quick Play, Playlists, Settings and the
+  Server fields move by the visible height or jump to the first or last row,
+  and stop at both ends.
+- **Configurable shortcuts.** A `[keys]` table in `config.toml` maps action
+  names to key strings, for example `next = "n"` or `pause = ["p", "ctrl+p"]`.
+  Every global and per-page action has a stable name, and the defaults equal
+  the old keys. An unknown action, an unparsable key or a key claimed twice on
+  one page logs a warning at start and keeps the default. The footer hints and
+  the Settings help line show the active keys. The README lists every action.
 
 ### Changed
 

@@ -5,7 +5,9 @@ use tracing::info;
 use crate::app::page_state::{AlbumSort, LibraryView};
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest, EnqueueMode};
+use super::keys::Action;
+use super::paging::{self, Jump};
+use super::{App, AppState, DaemonRequest, EnqueueMode, Page};
 
 use rand::seq::SliceRandom;
 use rand::thread_rng;
@@ -34,9 +36,11 @@ impl App {
             return self.handle_library_filter_key(key).await;
         }
 
+        let act = state.client.keymap.page_action(Page::Library, &key);
+
         // 'v' toggles the left pane between the artist tree and the flat album
         // list; switching to the list loads it from the daemon on first use.
-        if key.code == KeyCode::Char('v') {
+        if act == Some(Action::ViewToggle) {
             let _ = state;
             drop(cs);
             drop(ds);
@@ -44,7 +48,7 @@ impl App {
         }
 
         // 'f' cycles the active library (music folder): All, then each folder.
-        if key.code == KeyCode::Char('f') {
+        if act == Some(Action::FolderCycle) {
             let _ = state;
             drop(cs);
             drop(ds);
@@ -57,33 +61,40 @@ impl App {
             let _ = state;
             drop(cs);
             drop(ds);
-            return self.handle_album_list_key(key).await;
+            return self.handle_album_list_key(act).await;
         }
 
-        match key.code {
-            KeyCode::Char('/') => {
+        if let Some(jump) = act.and_then(Action::jump) {
+            let _ = state;
+            drop(cs);
+            drop(ds);
+            return self.jump_library_selection(jump).await;
+        }
+
+        match act {
+            Some(Action::Search) => {
                 state.client.artists.filter_active = true;
                 // Start collapsed so matched artists don't dump their whole
                 // catalog from stale tree expansion.
                 state.client.artists.expanded.clear();
                 state.client.artists.selected_index = Some(0);
             }
-            KeyCode::Esc => {
+            Some(Action::ExitSearch) => {
                 state.client.artists.exit_search();
             }
-            KeyCode::Tab => {
+            Some(Action::FocusNext) => {
                 state.client.artists.focus = (state.client.artists.focus + 1) % 2;
             }
-            KeyCode::Left => {
+            Some(Action::FocusLeft) => {
                 state.client.artists.focus = 0;
             }
-            KeyCode::Right if !state.client.artists.songs.is_empty() => {
+            Some(Action::FocusRight) if !state.client.artists.songs.is_empty() => {
                 state.client.artists.focus = 1;
                 if state.client.artists.selected_song.is_none() {
                     state.client.artists.selected_song = Some(0);
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
+            Some(Action::Up) => {
                 if state.client.artists.focus == 0 {
                     let tree_items = build_tree_items(&state);
                     let sel = step_tree_selection(
@@ -106,7 +117,7 @@ impl App {
                     state.client.artists.selected_song = Some(0);
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            Some(Action::Down) => {
                 if state.client.artists.focus == 0 {
                     let tree_items = build_tree_items(&state);
                     let sel =
@@ -128,7 +139,7 @@ impl App {
                     state.client.artists.selected_song = Some(0);
                 }
             }
-            KeyCode::Char('t') if state.client.artists.focus == 0 => {
+            Some(Action::Shuffle) if state.client.artists.focus == 0 => {
                 let tree_items = build_tree_items(&state);
                 if let Some(idx) = state.client.artists.selected_index {
                     if let Some(item) = tree_items.get(idx) {
@@ -272,7 +283,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Enter => {
+            Some(Action::Activate) => {
                 if state.client.artists.focus == 0 {
                     let tree_items = build_tree_items(&state);
                     if let Some(idx) = state.client.artists.selected_index {
@@ -417,10 +428,10 @@ impl App {
                     }
                 }
             }
-            KeyCode::Backspace if state.client.artists.focus == 1 => {
+            Some(Action::Back) if state.client.artists.focus == 1 => {
                 state.client.artists.focus = 0;
             }
-            KeyCode::Char('e') => {
+            Some(Action::Enqueue) => {
                 if state.client.artists.focus == 1 {
                     if let Some(idx) = state.client.artists.selected_song {
                         if let Some(song) = state.client.artists.songs.get(idx).cloned() {
@@ -487,7 +498,7 @@ impl App {
                         .await;
                 }
             }
-            KeyCode::Char('i') => {
+            Some(Action::PlayNext) => {
                 let cur_pos = state.daemon.queue_position;
                 if state.client.artists.focus == 1 {
                     if let Some(idx) = state.client.artists.selected_song {
@@ -554,7 +565,7 @@ impl App {
                         .await;
                 }
             }
-            KeyCode::Char('m') if state.client.artists.focus == 1 => {
+            Some(Action::StarSelected) if state.client.artists.focus == 1 => {
                 let song_id = state
                     .client
                     .artists
@@ -568,7 +579,7 @@ impl App {
                 }
                 return Ok(());
             }
-            KeyCode::Char('a') if state.client.artists.focus == 1 => {
+            Some(Action::AddToPlaylist) if state.client.artists.focus == 1 => {
                 let idx = state.client.artists.selected_song;
                 let song = idx.and_then(|i| state.client.artists.songs.get(i).cloned());
                 if let Some(song) = song {
@@ -579,7 +590,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('m')
+            Some(Action::StarSelected)
                 if state.client.artists.focus == 0
                     && !state.client.artists.filter.is_empty()
                     && state.client.artists.search_results.is_some() =>
@@ -777,9 +788,13 @@ impl App {
     /// Key handling for the flat album list (left pane, focus == 0).
     // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
     #[allow(clippy::significant_drop_tightening)]
-    async fn handle_album_list_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        match key.code {
-            KeyCode::Char('s') => {
+    async fn handle_album_list_key(&self, act: Option<Action>) -> Result<(), Error> {
+        if let Some(jump) = act.and_then(Action::jump) {
+            return self.jump_library_selection(jump).await;
+        }
+
+        match act {
+            Some(Action::Sort) => {
                 {
                     let mut cs = self.client_state.write().await;
                     let next = cs.artists.album_sort.next();
@@ -792,7 +807,7 @@ impl App {
                 }
                 self.load_selected_album_into_pane().await;
             }
-            KeyCode::Up | KeyCode::Char('k') => {
+            Some(Action::Up) => {
                 {
                     let mut cs = self.client_state.write().await;
                     if let Some(sel) = cs.artists.album_selected {
@@ -805,7 +820,7 @@ impl App {
                 }
                 self.load_selected_album_into_pane().await;
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            Some(Action::Down) => {
                 {
                     let mut cs = self.client_state.write().await;
                     let max = cs.artists.albums.len().saturating_sub(1);
@@ -819,7 +834,7 @@ impl App {
                 }
                 self.load_selected_album_into_pane().await;
             }
-            KeyCode::Enter => {
+            Some(Action::Activate) => {
                 let songs = {
                     let mut cs = self.client_state.write().await;
                     let songs = cs.artists.songs.clone();
@@ -845,7 +860,7 @@ impl App {
                     })
                     .await;
             }
-            KeyCode::Tab | KeyCode::Right => {
+            Some(Action::FocusNext | Action::FocusRight) => {
                 let mut cs = self.client_state.write().await;
                 if !cs.artists.songs.is_empty() {
                     cs.artists.focus = 1;
@@ -854,11 +869,64 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('/') => {
+            Some(Action::Search) => {
                 self.client_state.write().await.artists.filter_active = true;
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// Page Up / Page Down / Home / End on the focused library pane: song list, album list or tree.
+    async fn jump_library_selection(&self, jump: Jump) -> Result<(), Error> {
+        use crate::ui::pages::library::build_tree_items;
+
+        let ds = self.daemon_state.read().await;
+        let mut cs = self.client_state.write().await;
+        let state = AppState {
+            daemon: &ds,
+            client: &mut cs,
+        };
+        let content = state.client.layout.content;
+        if state.client.artists.focus == 1 {
+            let height = paging::pane_rows(state.client.layout.content_right.unwrap_or(content));
+            state.client.artists.selected_song = paging::jump_index(
+                state.client.artists.selected_song,
+                state.client.artists.songs.len(),
+                height,
+                jump,
+            );
+            return Ok(());
+        }
+        let height = paging::pane_rows(state.client.layout.content_left.unwrap_or(content));
+        if state.client.artists.view == LibraryView::AlbumList {
+            state.client.artists.album_selected = paging::jump_index(
+                state.client.artists.album_selected,
+                state.client.artists.albums.len(),
+                height,
+                jump,
+            );
+            let _ = state;
+            drop(cs);
+            drop(ds);
+            self.load_selected_album_into_pane().await;
+            return Ok(());
+        }
+        let tree_items = build_tree_items(&state);
+        let current = state.client.artists.selected_index;
+        let target = paging::jump_index(current, tree_items.len(), height, jump)
+            .and_then(|t| {
+                paging::settle(t, tree_items.len(), jump.forward(), |i| {
+                    is_selectable(&tree_items[i])
+                })
+            })
+            .or(current);
+        state.client.artists.selected_index = target;
+        let item = target.and_then(|i| tree_items.get(i).cloned());
+        let _ = state;
+        drop(cs);
+        drop(ds);
+        self.load_pane_for_tree_item(item).await;
         Ok(())
     }
 
@@ -964,6 +1032,15 @@ fn album_sort_key(name: &str) -> String {
     base.to_lowercase()
 }
 
+/// False for the `ArtistLabel` / `AlbumLabel` headers the selection skips.
+const fn is_selectable(item: &crate::ui::pages::library::TreeItem) -> bool {
+    use crate::ui::pages::library::TreeItem;
+    !matches!(
+        item,
+        TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. }
+    )
+}
+
 /// Step the tree selection one row, skipping non-selectable `ArtistLabel`
 /// headers and clamping at the ends. `None` starts at the first selectable row.
 fn step_tree_selection(
@@ -971,13 +1048,7 @@ fn step_tree_selection(
     from: Option<usize>,
     down: bool,
 ) -> Option<usize> {
-    use crate::ui::pages::library::TreeItem;
-    let selectable = |i: usize| {
-        !matches!(
-            items[i],
-            TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. }
-        )
-    };
+    let selectable = |i: usize| is_selectable(&items[i]);
     let Some(cur) = from else {
         return (0..items.len()).find(|&i| selectable(i));
     };

@@ -101,6 +101,7 @@ fn arb_config() -> impl Strategy<Value = Config> {
                 music_folder_chosen,
                 queue_filter_enabled,
                 queue_filter,
+                keys: ferrosonic::config::KeysConfig::new(),
             },
         )
 }

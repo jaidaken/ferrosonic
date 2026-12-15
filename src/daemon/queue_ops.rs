@@ -213,6 +213,44 @@ impl DaemonCore {
         self.play_queue_position(0, PlayMode::Buffered).await
     }
 
+    /// Replace the queue with one random album and start playing it.
+    ///
+    /// # Errors
+    /// Returns an `Error` if mpv control fails.
+    pub async fn play_random_album(self: &Arc<Self>) -> Result<(), Error> {
+        let Some(client) = self.subsonic.read().await.clone() else {
+            return Ok(());
+        };
+        let album = match client.get_album_list2("random", 1, 0).await {
+            Ok(mut albums) if !albums.is_empty() => albums.swap_remove(0),
+            Ok(_) => {
+                self.emit(DaemonEvent::Notification {
+                    message: "No albums in the library".to_string(),
+                    is_error: true,
+                });
+                return Ok(());
+            }
+            Err(e) => {
+                error!("Failed to pick a random album: {}", e);
+                self.emit(DaemonEvent::Notification {
+                    message: format!("Failed to pick a random album: {e}"),
+                    is_error: true,
+                });
+                return Ok(());
+            }
+        };
+        let songs = self.load_album_songs(&album.id).await;
+        if songs.is_empty() {
+            return Ok(());
+        }
+        self.emit(DaemonEvent::Notification {
+            message: format!("Playing album: {} ({} songs)", album.name, songs.len()),
+            is_error: false,
+        });
+        self.replace_queue_and_play(songs, Some(0), PlayMode::Buffered)
+            .await
+    }
+
     /// Shuffle preserving the currently-playing track in place.
     pub async fn shuffle_queue(self: &Arc<Self>) {
         use rand::seq::SliceRandom;

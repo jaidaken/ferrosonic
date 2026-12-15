@@ -2,18 +2,15 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crossterm::event::KeyCode;
-
 use crate::ipc::{DaemonRequest, DaemonResponse};
 use crate::subsonic::models::Lyrics;
 
+use super::keys::Action;
+use super::paging::Jump;
 use super::App;
 
 /// Songs whose lyrics stay cached; the oldest entry goes first.
 pub const LYRICS_CACHE_CAP: usize = 32;
-
-/// Rows a `PageUp` or `PageDown` key moves unsynced lyrics.
-const PAGE_ROWS: usize = 10;
 
 /// Fetch state of one song's lyrics.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,24 +73,30 @@ impl LyricsState {
         };
     }
 
-    /// Handle a key for the lyrics view; true when it consumed the key.
-    pub fn handle_key(&mut self, code: KeyCode) -> bool {
+    /// Apply a lyrics action (see `Keymap::lyrics_action`); true when it consumed the key. `page_rows` is the visible height.
+    pub fn handle_action(&mut self, action: Option<Action>, page_rows: usize) -> bool {
+        let Some(action) = action else {
+            return false;
+        };
         if !self.open {
-            if code == KeyCode::Char('y') {
+            if action == Action::Lyrics {
                 self.open_view();
                 return true;
             }
             return false;
         }
-        match code {
-            KeyCode::Char('y') | KeyCode::Esc => self.open = false,
-            KeyCode::Char('j') | KeyCode::Down => self.scroll_by(1, false),
-            KeyCode::Char('k') | KeyCode::Up => self.scroll_by(1, true),
-            KeyCode::PageDown => self.scroll_by(PAGE_ROWS, false),
-            KeyCode::PageUp => self.scroll_by(PAGE_ROWS, true),
-            KeyCode::Home => self.scroll = 0,
-            KeyCode::End => self.scroll = usize::MAX,
-            _ => return false,
+        match action {
+            Action::Lyrics | Action::LyricsClose => self.open = false,
+            Action::Down => self.scroll_by(1, false),
+            Action::Up => self.scroll_by(1, true),
+            other => match other.jump() {
+                Some(jump @ (Jump::PageUp | Jump::PageDown)) => {
+                    self.scroll_by(page_rows, !jump.forward());
+                }
+                Some(Jump::Home) => self.scroll = 0,
+                Some(Jump::End) => self.scroll = usize::MAX,
+                None => return false,
+            },
         }
         true
     }

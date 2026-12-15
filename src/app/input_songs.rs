@@ -1,9 +1,11 @@
-use crossterm::event::{self, KeyCode};
+use crossterm::event::{self};
 
 use crate::app::models::SongOption;
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest, EnqueueMode};
+use super::keys::Action;
+use super::paging;
+use super::{App, AppState, DaemonRequest, EnqueueMode, Page};
 
 impl App {
     // Empty arms kept per-variant explicit; merging would hide which enum cases are handled.
@@ -17,8 +19,45 @@ impl App {
             daemon: &ds,
             client: &mut cs,
         };
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => match state.client.songs.focus {
+        let act = state.client.keymap.page_action(Page::QuickPlay, &key);
+        if let Some(jump) = act.and_then(Action::jump) {
+            if state.client.songs.focus == 0 {
+                const ORDER: [SongOption; 3] =
+                    [SongOption::Starred, SongOption::Random, SongOption::Radio];
+                let cur = state
+                    .client
+                    .songs
+                    .selected_option
+                    .as_ref()
+                    .map_or(0, SongOption::index);
+                let target = paging::jump_index(Some(cur), ORDER.len(), ORDER.len(), jump);
+                if let Some(opt) = target.filter(|&i| i != cur).and_then(|i| ORDER.get(i)) {
+                    state.client.songs.selected_option = Some(opt.clone());
+                    state.client.songs.selected_index = None;
+                    state.client.songs.scroll_offset = 0;
+                    let request = opt.refresh_request();
+                    let _ = state;
+                    drop(cs);
+                    drop(ds);
+                    let _ = self.client.request(request).await;
+                }
+            } else {
+                let height = paging::pane_rows(
+                    state
+                        .client
+                        .layout
+                        .content_right
+                        .unwrap_or(state.client.layout.content),
+                );
+                let len = state.songs_list().len();
+                state.client.songs.selected_index =
+                    paging::jump_index(state.client.songs.selected_index, len, height, jump);
+            }
+            return Ok(());
+        }
+
+        match act {
+            Some(Action::Up) => match state.client.songs.focus {
                 0 => {
                     let prev = state
                         .client
@@ -47,7 +86,7 @@ impl App {
                 }
                 _ => {}
             },
-            KeyCode::Down | KeyCode::Char('j') => match state.client.songs.focus {
+            Some(Action::Down) => match state.client.songs.focus {
                 0 => {
                     let next = state
                         .client
@@ -77,7 +116,7 @@ impl App {
                 }
                 _ => {}
             },
-            KeyCode::Enter => {
+            Some(Action::Activate) => {
                 let selected_song = state
                     .client
                     .songs
@@ -103,19 +142,19 @@ impl App {
                     .map(|_| ())
                     .map_err(Error::from);
             }
-            KeyCode::Tab => {
+            Some(Action::FocusNext) => {
                 state.client.songs.focus = usize::from(state.client.songs.focus != 1);
             }
-            KeyCode::Left => {
+            Some(Action::FocusLeft) => {
                 state.client.songs.focus = 0;
             }
-            KeyCode::Right if !state.songs_list().is_empty() => {
+            Some(Action::FocusRight) if !state.songs_list().is_empty() => {
                 state.client.songs.focus = 1;
                 if state.client.songs.selected_index.is_none() {
                     state.client.songs.selected_index = Some(0);
                 }
             }
-            KeyCode::Char('m') => {
+            Some(Action::StarSelected) => {
                 // Radio stations are not server songs: nothing to star.
                 let song_id = state
                     .client
@@ -132,7 +171,7 @@ impl App {
                 }
                 return Ok(());
             }
-            KeyCode::Char('a') => {
+            Some(Action::AddToPlaylist) => {
                 let idx = state.client.songs.selected_index;
                 let song = idx
                     .and_then(|i| state.songs_list().get(i).cloned())

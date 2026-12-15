@@ -250,5 +250,10 @@ pub fn new_shared_client_state(config: &Config) -> SharedClientState {
     client.settings_state.notifications = config.notifications;
     client.settings_state.queue_filter = config.queue_filter_enabled;
     client.songs.selected_option = Some(SongOption::Starred);
+    let (keymap, warnings) = crate::app::keys::Keymap::from_config(&config.keys);
+    for w in warnings {
+        tracing::warn!("{w}");
+    }
+    client.keymap = Arc::new(keymap);
     Arc::new(RwLock::new(client))
 }

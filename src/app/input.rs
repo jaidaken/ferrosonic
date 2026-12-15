@@ -1,7 +1,9 @@
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode};
 
 use crate::error::Error;
 
+use super::keys::Action;
+use super::paging;
 use super::{App, AppState, DaemonRequest, Page, RatingTarget};
 
 impl App {
@@ -99,7 +101,7 @@ impl App {
                 return Ok(());
             }
             let rating = match key.code {
-                KeyCode::Char(c) if key.modifiers == KeyModifiers::NONE => {
+                KeyCode::Char(c) if key.modifiers.is_empty() => {
                     c.to_digit(6).and_then(|d| u8::try_from(d).ok())
                 }
                 _ => None,
@@ -129,10 +131,12 @@ impl App {
             }
         }
 
-        // Page-switch keys revert unsaved edits. Digits mirror F1-F6 so they gate too, but only after text-input routing declines them.
-        let is_function_key = matches!(key.code, KeyCode::F(_));
-        let is_digit_page_key =
-            key.modifiers == KeyModifiers::NONE && matches!(key.code, KeyCode::Char('1'..='6'));
+        // Page-switch keys revert unsaved edits. A printable one (digits by default) gates too, but only after text-input routing declines it.
+        let keymap = std::sync::Arc::clone(&state.client.keymap);
+        let global = keymap.global_action(&key);
+        let is_page_key = global.is_some_and(Action::is_page_switch);
+        let is_function_key = is_page_key && !matches!(key.code, KeyCode::Char(_));
+        let is_digit_page_key = is_page_key && !is_function_key;
         let mut revert_unsaved_edits = is_function_key;
         if !is_function_key {
             let is_server_text_field =
@@ -181,12 +185,14 @@ impl App {
             }
         }
 
-        if key.modifiers == KeyModifiers::NONE && state.client.lyrics.handle_key(key.code) {
+        let lyrics_action = keymap.lyrics_action(&key, state.client.lyrics.open);
+        let page_rows = paging::pane_rows(state.client.layout.content);
+        if state.client.lyrics.handle_action(lyrics_action, page_rows) {
             return Ok(());
         }
 
-        match (key.code, key.modifiers) {
-            (KeyCode::Char('q'), KeyModifiers::NONE) => {
+        match global {
+            Some(Action::Quit) => {
                 // Results showing but box not capturing: q backs out to the
                 // tree. An active box routes q to the filter above (types q).
                 if state.client.page == Page::Library && !state.client.artists.filter.is_empty() {
@@ -201,35 +207,33 @@ impl App {
                 }
                 return Ok(());
             }
-            // Digits mirror F1-F6: many terminals and multiplexers swallow
-            // or re-map function keys, so pages stay reachable everywhere.
-            // Text inputs (search, rename, server fields) are routed above,
-            // so digits still type there.
-            (KeyCode::Char('1'), KeyModifiers::NONE) | (KeyCode::F(1), _) => {
+            // Digits mirror F1-F6 by default: many terminals and multiplexers
+            // swallow function keys. Text inputs are routed above, so digits still type there.
+            Some(Action::PageLibrary) => {
                 state.client.switch_page(Page::Library);
                 return Ok(());
             }
-            (KeyCode::Char('2'), KeyModifiers::NONE) | (KeyCode::F(2), _) => {
+            Some(Action::PageQueue) => {
                 state.client.switch_page(Page::Queue);
                 return Ok(());
             }
-            (KeyCode::Char('3'), KeyModifiers::NONE) | (KeyCode::F(3), _) => {
+            Some(Action::PageQuickPlay) => {
                 state.client.switch_page(Page::QuickPlay);
                 return Ok(());
             }
-            (KeyCode::Char('4'), KeyModifiers::NONE) | (KeyCode::F(4), _) => {
+            Some(Action::PagePlaylists) => {
                 state.client.switch_page(Page::Playlists);
                 return Ok(());
             }
-            (KeyCode::Char('5'), KeyModifiers::NONE) | (KeyCode::F(5), _) => {
+            Some(Action::PageServer) => {
                 state.client.switch_page(Page::Server);
                 return Ok(());
             }
-            (KeyCode::Char('6'), KeyModifiers::NONE) | (KeyCode::F(6), _) => {
+            Some(Action::PageSettings) => {
                 state.client.switch_page(Page::Settings);
                 return Ok(());
             }
-            (KeyCode::Char('p' | ' '), KeyModifiers::NONE) => {
+            Some(Action::Pause) => {
                 let _ = state;
                 drop(cs);
                 drop(ds);
@@ -240,16 +244,17 @@ impl App {
                     .map(|_| ())
                     .map_err(Error::from);
             }
-            // Volume: `-`/`+` step 1 % (numpad sends the same characters;
-            // `=` is the unshifted `+`), `[`/`]` step 5 %. The top-row `+`
-            // may arrive with SHIFT set, so only CONTROL is excluded.
-            (KeyCode::Char(c @ ('-' | '+' | '=' | '[' | ']')), m)
-                if !m.contains(KeyModifiers::CONTROL) =>
-            {
-                let step: i32 = match c {
-                    '-' => -1,
-                    '+' | '=' => 1,
-                    '[' => -5,
+            // Volume: the plain actions step 1 %, the _5 actions step 5 %.
+            Some(
+                action @ (Action::VolumeDown
+                | Action::VolumeUp
+                | Action::VolumeDown5
+                | Action::VolumeUp5),
+            ) => {
+                let step: i32 = match action {
+                    Action::VolumeDown => -1,
+                    Action::VolumeUp => 1,
+                    Action::VolumeDown5 => -5,
                     _ => 5,
                 };
                 let target = (i32::from(state.daemon.config.volume) + step).clamp(0, 100);
@@ -263,7 +268,7 @@ impl App {
                     .map(|_| ())
                     .map_err(Error::from);
             }
-            (KeyCode::Char('l'), KeyModifiers::NONE) => {
+            Some(Action::Next) => {
                 let _ = state;
                 drop(cs);
                 drop(ds);
@@ -274,7 +279,7 @@ impl App {
                     .map(|_| ())
                     .map_err(Error::from);
             }
-            (KeyCode::Char('h'), KeyModifiers::NONE) => {
+            Some(Action::Prev) => {
                 let _ = state;
                 drop(cs);
                 drop(ds);
@@ -285,7 +290,7 @@ impl App {
                     .map(|_| ())
                     .map_err(Error::from);
             }
-            (KeyCode::Char('n'), KeyModifiers::NONE) => {
+            Some(Action::StarPlaying) => {
                 // A playing station has no server-side star; the request would be rejected silently.
                 let song_id = state
                     .daemon
@@ -302,17 +307,17 @@ impl App {
                 }
                 return Ok(());
             }
-            (KeyCode::Char('*'), _) => {
+            Some(Action::RateSelected) => {
                 state.client.rating_target = Some(RatingTarget::Selected);
                 state.client.notify("Rate selected song: 0-5 (0 clears)");
                 return Ok(());
             }
-            (KeyCode::Char('N'), _) => {
+            Some(Action::RatePlaying) => {
                 state.client.rating_target = Some(RatingTarget::Playing);
                 state.client.notify("Rate playing song: 0-5 (0 clears)");
                 return Ok(());
             }
-            (KeyCode::Char('T'), _) => {
+            Some(Action::ShuffleLibrary) => {
                 state.client.notify("Shuffling library...");
                 let _ = state;
                 drop(cs);
@@ -320,7 +325,15 @@ impl App {
                 let _ = self.client.request(DaemonRequest::ShuffleLibrary).await;
                 return Ok(());
             }
-            (KeyCode::Char('r'), m) if !m.contains(KeyModifiers::CONTROL) => {
+            Some(Action::RandomAlbum) => {
+                state.client.notify("Picking a random album...");
+                let _ = state;
+                drop(cs);
+                drop(ds);
+                let _ = self.client.request(DaemonRequest::PlayRandomAlbum).await;
+                return Ok(());
+            }
+            Some(Action::Repeat) => {
                 let new_mode = state.client.settings_state.repeat_mode.cycle();
                 state.client.settings_state.repeat_mode = new_mode;
                 state.client.notify(format!("Repeat: {}", new_mode.label()));
@@ -333,7 +346,7 @@ impl App {
                     .await;
                 return Ok(());
             }
-            (KeyCode::Char('r'), KeyModifiers::CONTROL) => {
+            Some(Action::Refresh) => {
                 state.client.notify("Refreshing...");
                 let _ = state;
                 drop(cs);

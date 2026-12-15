@@ -9,6 +9,7 @@ use ratatui::{
     Frame,
 };
 
+use crate::app::keys::{Action, Keymap};
 use crate::app::state::AppState;
 use crate::ui::theme::ThemeColors;
 
@@ -211,7 +212,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
         }
     }
 
-    let help_text = settings_help_text(sel, cava_ok);
+    let help_text = settings_help_text(sel, cava_ok, &state.client.keymap);
     let help_y = inner.y + inner.height.saturating_sub(1);
     let help = Paragraph::new(help_text).style(Style::default().fg(colors.muted));
     help.render(
@@ -224,33 +225,55 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
 /// `Item::Row { idx }` order in `render`: 11 Scrobble, 12 gain mode, 13 gain preamp, 14 Queue Filter, 15 Daemon, 16 Notifications.
 // Each setting's cava-ok/not-installed cases kept adjacent; merging would split setting 2.
 #[allow(clippy::match_same_arms)]
-const fn settings_help_text(sel: usize, cava_ok: bool) -> &'static str {
+fn settings_help_text(sel: usize, cava_ok: bool, keymap: &Keymap) -> String {
+    let arrows = keymap.first_labels(&[Action::SettingDecrease, Action::SettingIncrease], " ");
+    let change = or_list(
+        keymap.labels(Action::SettingDecrease),
+        keymap.labels(Action::SettingIncrease),
+    );
     match sel {
-        0 => "← → or Enter to change theme (auto-saves)",
-        1 if cava_ok => "← → or Enter to toggle cava visualizer (auto-saves)",
-        1 => "cava is not installed on this system",
-        2 if cava_ok => "← → to adjust cava size (10%-80%, step 5)",
-        2 => "cava is not installed on this system",
-        3 if cava_ok => "← → to set the band count (Auto, or 8-256 in steps of 8)",
-        4 if cava_ok => "← → to set the lowest frequency shown (10 Hz-500 Hz)",
-        5 if cava_ok => "← → to set the highest frequency shown (2 kHz-20 kHz)",
+        0 => format!("{change} to change theme (auto-saves)"),
+        1 if cava_ok => format!("{change} to toggle cava visualizer (auto-saves)"),
+        1 => "cava is not installed on this system".to_string(),
+        2 if cava_ok => format!("{arrows} to adjust cava size (10%-80%, step 5)"),
+        2 => "cava is not installed on this system".to_string(),
+        3 if cava_ok => format!("{arrows} to set the band count (Auto, or 8-256 in steps of 8)"),
+        4 if cava_ok => format!("{arrows} to set the lowest frequency shown (10 Hz-500 Hz)"),
+        5 if cava_ok => format!("{arrows} to set the highest frequency shown (2 kHz-20 kHz)"),
         6 if cava_ok => {
-            "← → or Enter to toggle axes (level is relative to the loudest bar, not dB)"
+            format!("{change} to toggle axes (level is relative to the loudest bar, not dB)")
         }
-        3..=6 => "cava is not installed on this system",
-        7 => "← → or Enter to toggle cover art in the now-playing section",
-        8 => "← → to adjust now-playing height when art is visible (8-24 rows, step 2)",
-        9 => "← → or Enter to cycle repeat mode (off / one / all)",
-        10 => "← → or Enter to toggle auto-continue (random songs when queue ends)",
-        11 => "← → or Enter to toggle scrobbling (report plays to the server)",
-        12 => "← → or Enter to cycle ReplayGain (off / track / album); on is not bit-perfect",
-        13 => "← → to adjust the ReplayGain preamp (-15 to +15 dB, step 1)",
+        3..=6 => "cava is not installed on this system".to_string(),
+        7 => format!("{change} to toggle cover art in the now-playing section"),
+        8 => {
+            format!("{arrows} to adjust now-playing height when art is visible (8-24 rows, step 2)")
+        }
+        9 => format!("{change} to cycle repeat mode (off / one / all)"),
+        10 => format!("{change} to toggle auto-continue (random songs when queue ends)"),
+        11 => format!("{change} to toggle scrobbling (report plays to the server)"),
+        12 => format!("{change} to cycle ReplayGain (off / track / album); on is not bit-perfect"),
+        13 => format!("{arrows} to adjust the ReplayGain preamp (-15 to +15 dB, step 1)"),
         14 => {
-            "← → or Enter to toggle the QueueFilter rules from config.toml (bulk adds skip matches)"
+            format!("{change} to toggle the QueueFilter rules from config.toml (bulk adds skip matches)")
         }
-        15 => "← → or Enter to toggle background daemon (takes effect on next launch)",
-        16 => "← → or Enter to toggle desktop notifications on track change",
-        _ => "",
+        15 => format!("{change} to toggle background daemon (takes effect on next launch)"),
+        16 => format!("{change} to toggle desktop notifications on track change"),
+        _ => String::new(),
+    }
+}
+
+/// "← → or Enter": every key of both actions, the last one after "or".
+fn or_list(left: Vec<String>, right: Vec<String>) -> String {
+    let mut all = left;
+    for k in right {
+        if !all.contains(&k) {
+            all.push(k);
+        }
+    }
+    match all.split_last() {
+        None => "(unbound)".to_string(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(" ")),
     }
 }
 
@@ -311,39 +334,41 @@ fn setting_row(
 #[cfg(test)]
 mod tests {
     use super::settings_help_text;
+    use crate::app::keys::{Action, Keymap};
+    use crate::config::{KeyValue, KeysConfig};
 
     #[test]
     fn help_text_tracks_each_field_index() {
         assert!(
-            settings_help_text(10, true).contains("auto-continue"),
+            settings_help_text(10, true, &Keymap::default()).contains("auto-continue"),
             "idx 10 is Auto-continue"
         );
         assert!(
-            settings_help_text(11, true).contains("scrobbling"),
+            settings_help_text(11, true, &Keymap::default()).contains("scrobbling"),
             "idx 11 is Scrobble, not the daemon row"
         );
         assert!(
-            settings_help_text(12, true).contains("ReplayGain (off"),
+            settings_help_text(12, true, &Keymap::default()).contains("ReplayGain (off"),
             "idx 12 is ReplayGain"
         );
         assert!(
-            settings_help_text(13, true).contains("preamp"),
+            settings_help_text(13, true, &Keymap::default()).contains("preamp"),
             "idx 13 is the ReplayGain preamp"
         );
         assert!(
-            settings_help_text(14, true).contains("QueueFilter"),
+            settings_help_text(14, true, &Keymap::default()).contains("QueueFilter"),
             "idx 14 is Queue Filter"
         );
         assert!(
-            settings_help_text(15, true).contains("daemon"),
+            settings_help_text(15, true, &Keymap::default()).contains("daemon"),
             "idx 15 is Daemon"
         );
         assert!(
-            settings_help_text(16, true).contains("notifications"),
+            settings_help_text(16, true, &Keymap::default()).contains("notifications"),
             "idx 16 is Desktop Notifications"
         );
         assert_eq!(
-            settings_help_text(17, true),
+            settings_help_text(17, true, &Keymap::default()),
             "",
             "no field beyond Notifications"
         );
@@ -351,12 +376,41 @@ mod tests {
 
     #[test]
     fn help_text_gates_cava_rows_on_availability() {
-        assert!(settings_help_text(1, true).contains("cava visualizer"));
-        assert!(settings_help_text(1, false).contains("not installed"));
-        assert!(settings_help_text(2, false).contains("not installed"));
+        assert!(settings_help_text(1, true, &Keymap::default()).contains("cava visualizer"));
+        assert!(settings_help_text(1, false, &Keymap::default()).contains("not installed"));
+        assert!(settings_help_text(2, false, &Keymap::default()).contains("not installed"));
         for sel in 3..=6 {
-            assert!(settings_help_text(sel, false).contains("not installed"));
-            assert!(!settings_help_text(sel, true).contains("not installed"));
+            assert!(settings_help_text(sel, false, &Keymap::default()).contains("not installed"));
+            assert!(!settings_help_text(sel, true, &Keymap::default()).contains("not installed"));
         }
+    }
+
+    #[test]
+    fn help_text_names_the_active_keys() {
+        assert_eq!(
+            settings_help_text(0, true, &Keymap::default()),
+            "← → or Enter to change theme (auto-saves)"
+        );
+        assert_eq!(
+            settings_help_text(2, true, &Keymap::default()),
+            "← → to adjust cava size (10%-80%, step 5)"
+        );
+        let mut cfg = KeysConfig::new();
+        cfg.insert("setting_decrease".into(), KeyValue::One("a".into()));
+        cfg.insert(
+            "setting_increase".into(),
+            KeyValue::Many(vec!["d".into(), "x".into()]),
+        );
+        let (map, warnings) = Keymap::from_config(&cfg);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(map.labels(Action::SettingIncrease), ["d", "x"]);
+        assert_eq!(
+            settings_help_text(0, true, &map),
+            "a d or x to change theme (auto-saves)"
+        );
+        assert_eq!(
+            settings_help_text(2, true, &map),
+            "a d to adjust cava size (10%-80%, step 5)"
+        );
     }
 }

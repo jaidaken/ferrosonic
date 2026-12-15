@@ -5,9 +5,12 @@ use tracing::info;
 
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest};
+use super::keys::Action;
+use super::paging;
+use super::{App, AppState, DaemonRequest, Page};
 
 const MAX_FIELD_LEN: usize = 1024;
+const SERVER_FIELD_COUNT: usize = 5;
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -24,17 +27,31 @@ impl App {
 
         let field = state.client.server_state.selected_field;
 
-        match key.code {
-            KeyCode::Up if field > 0 => {
+        // A printable key types into a text field; it never runs a bound action there.
+        let typing = field <= 2 && matches!(key.code, KeyCode::Char(_));
+        let act = if typing {
+            None
+        } else {
+            state.client.keymap.page_action(Page::Server, &key)
+        };
+        if let Some(jump) = act.and_then(Action::jump) {
+            let height = paging::pane_rows(state.client.layout.content);
+            state.client.server_state.selected_field =
+                paging::jump_index(Some(field), SERVER_FIELD_COUNT, height, jump).unwrap_or(field);
+            return Ok(());
+        }
+
+        match (act, key.code) {
+            (Some(Action::ServerPrevField), _) if field > 0 => {
                 state.client.server_state.selected_field -= 1;
             }
-            KeyCode::Down if field < 4 => {
+            (Some(Action::ServerNextField), _) if field < SERVER_FIELD_COUNT - 1 => {
                 state.client.server_state.selected_field += 1;
             }
-            KeyCode::Tab => {
-                state.client.server_state.selected_field = (field + 1) % 5;
+            (Some(Action::FocusNext), _) => {
+                state.client.server_state.selected_field = (field + 1) % SERVER_FIELD_COUNT;
             }
-            KeyCode::Char(c) => match field {
+            (None, KeyCode::Char(c)) => match field {
                 0 => {
                     let t = &mut state.client.server_state.base_url;
                     if t.len() < MAX_FIELD_LEN {
@@ -55,7 +72,7 @@ impl App {
                 }
                 _ => {}
             },
-            KeyCode::Backspace => match field {
+            (None, KeyCode::Backspace) => match field {
                 0 => {
                     state.client.server_state.base_url.pop();
                 }
@@ -67,7 +84,7 @@ impl App {
                 }
                 _ => {}
             },
-            KeyCode::Enter => {
+            (Some(Action::Activate), _) => {
                 match field {
                     3 => {
                         let base_url = state.client.server_state.base_url.clone();

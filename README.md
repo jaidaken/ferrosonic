@@ -224,8 +224,11 @@ It is resolved at startup. Because the background daemon has no terminal, **the 
 | `r` | Cycle repeat mode (Off → One → All) |
 | `-` / `+` | Volume −1 % / +1 % (numpad works too; `=` is `+` without Shift) |
 | `[` / `]` | Volume −5 % / +5 % |
-| `y` | Show or hide the lyrics view for the playing song (synced lyrics follow playback; `Esc` closes, `j` / `k` / `PgUp` / `PgDn` / wheel scroll plain lyrics) |
+| `N` | Rate the playing song: the next key `0` to `5` sets the rating (`0` clears, any other key cancels) |
+| `*` | Rate the highlighted song: the next key `0` to `5` sets the rating (`0` clears, any other key cancels) |
+| `y` | Show or hide the lyrics view for the playing song (synced lyrics follow playback; `Esc` closes, `Up` / `Down` / `j` / `k`, `PageUp` / `PageDown`, `Home` / `End` and the wheel scroll plain lyrics) |
 | `Shift+T` | Shuffle the entire library and play |
+| `Shift+A` | Replace the queue with one random album and play it |
 | `Ctrl+R` | Refresh data from server |
 | `F1` / `1` | Library page |
 | `F2` / `2` | Queue page |
@@ -322,6 +325,83 @@ F-keys still switch pages from the Server page; any unsaved edits are discarded 
 | `Right` / `Enter` | Next option |
 
 Settings include theme selection, cava visualizer toggle + size, cover art toggle + size, repeat mode, auto-continue, scrobbling, desktop notifications, and the daemon-mode preference. Changes are saved automatically. The daemon-mode toggle takes effect on the next launch.
+
+### Page Up, Page Down, Home, End
+
+On every scrollable list (Library tree, album list and song pane, Queue, Quick Play, Playlists, Settings, and the Server fields) `PageUp` / `PageDown` move the selection by the visible height of the list and `Home` / `End` jump to the first / last row. The selection stops at both ends.
+
+### Custom Shortcuts
+
+Every action has a stable name and can be rebound in a `[keys]` table of `config.toml`. Put the table after all other settings, because TOML ends a table only at the next table header. A value is one key string or a list of key strings. A rebound action loses its default keys.
+
+```toml
+[keys]
+next = "n"
+pause = ["p", "space", "ctrl+p"]
+refresh = "f9"
+```
+
+Key strings: a single character (`l`, `T`, `/`), or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1` to `f24`), optionally with `ctrl+`, `alt+` or `shift+` in front (`shift+t` equals `T`). A terminal cannot tell `ctrl+r` from `ctrl+shift+r`.
+
+An unknown action name, a key string that does not parse, or a value that is not a string or a list of strings is logged as a warning at start and the default stays. When two actions claim one key on the same page, an explicit `[keys]` entry beats a default, and between two entries the action listed earlier in the table below wins; the other action logs a warning and drops that key. An explicit entry left with no key falls back to its default keys. The footer hints and the Settings help line show the active keys. Keys typed into text fields (search box, Server fields, rename and playlist-name boxes) are never actions, and the `y` / `n` / `Esc` answers of the quit and delete prompts are fixed.
+
+| Action | Default keys | Where |
+|---|---|---|
+| `quit` | `q` | every page |
+| `page_library` | `1` `F1` | every page |
+| `page_queue` | `2` `F2` | every page |
+| `page_quickplay` | `3` `F3` | every page |
+| `page_playlists` | `4` `F4` | every page |
+| `page_server` | `5` `F5` | every page |
+| `page_settings` | `6` `F6` | every page |
+| `pause` | `p` `Space` | every page |
+| `volume_down` | `-` | every page |
+| `volume_up` | `+` `=` | every page |
+| `volume_down_5` | `[` | every page |
+| `volume_up_5` | `]` | every page |
+| `next` | `l` | every page |
+| `prev` | `h` | every page |
+| `star_playing` | `n` | every page |
+| `shuffle_library` | `T` | every page |
+| `random_album` | `A` | every page |
+| `repeat` | `r` | every page |
+| `refresh` | `ctrl+r` | every page |
+| `rate_playing` | `N` | every page (the digit after it is fixed `0` to `5`) |
+| `rate_selected` | `*` | every page (the digit after it is fixed `0` to `5`) |
+| `lyrics` | `y` | every page |
+| `lyrics_close` | `Esc` | open lyrics view |
+| `up` | `Up` `k` | Library, Queue, Quick Play, Playlists, Settings, open lyrics view |
+| `down` | `Down` `j` | Library, Queue, Quick Play, Playlists, Settings, open lyrics view |
+| `page_up` | `PageUp` | every list, Server fields, Settings rows, open lyrics view |
+| `page_down` | `PageDown` | every list, Server fields, Settings rows, open lyrics view |
+| `home` | `Home` | every list, Server fields, Settings rows, open lyrics view |
+| `end` | `End` | every list, Server fields, Settings rows, open lyrics view |
+| `activate` | `Enter` | Library, Queue, Quick Play, Playlists, Server |
+| `focus_next` | `Tab` | Library, Quick Play, Playlists, Server |
+| `focus_left` | `Left` | Library, Quick Play, Playlists |
+| `focus_right` | `Right` | Library, Quick Play, Playlists |
+| `back` | `Backspace` | Library |
+| `search` | `/` | Library |
+| `exit_search` | `Esc` | Library |
+| `view_toggle` | `v` | Library |
+| `folder_cycle` | `f` | Library |
+| `sort` | `s` | Library |
+| `enqueue` | `e` | Library, Playlists |
+| `play_next` | `i` | Library, Playlists |
+| `shuffle` | `t` | Library, Queue, Playlists |
+| `star_selected` | `m` | Library, Queue, Quick Play, Playlists |
+| `add_to_playlist` | `a` | Library, Queue, Quick Play, Playlists |
+| `remove` | `d` | Queue, Playlists |
+| `move_down` | `J` | Queue, Playlists |
+| `move_up` | `K` | Queue, Playlists |
+| `save_playlist` | `s` | Queue |
+| `clear_history` | `c` | Queue |
+| `rename_playlist` | `R` | Playlists |
+| `delete_playlist` | `D` | Playlists |
+| `setting_decrease` | `Left` | Settings |
+| `setting_increase` | `Right` `Enter` | Settings |
+| `server_prev_field` | `Up` | Server |
+| `server_next_field` | `Down` | Server |
 
 ## Mouse Support
 

@@ -1,8 +1,10 @@
-use crossterm::event::{self, KeyCode};
+use crossterm::event::{self};
 
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest};
+use super::keys::Action;
+use super::paging;
+use super::{App, AppState, DaemonRequest, Page};
 
 #[derive(Clone, Copy)]
 enum SettingChange {
@@ -41,21 +43,29 @@ impl App {
             let field = cs.settings_state.selected_field;
             let cava_ok = cs.cava_available;
 
-            match key.code {
-                KeyCode::Up | KeyCode::Char('k') if field > 0 => {
+            let act = cs.keymap.page_action(Page::Settings, &key);
+            if let Some(jump) = act.and_then(Action::jump) {
+                let height = paging::pane_rows(cs.layout.content);
+                cs.settings_state.selected_field =
+                    paging::jump_index(Some(field), SETTINGS_FIELD_COUNT, height, jump)
+                        .unwrap_or(field);
+            }
+
+            match act {
+                Some(Action::Up) if field > 0 => {
                     cs.settings_state.selected_field = field - 1;
                 }
-                KeyCode::Down | KeyCode::Char('j') if field < SETTINGS_FIELD_COUNT - 1 => {
+                Some(Action::Down) if field < SETTINGS_FIELD_COUNT - 1 => {
                     cs.settings_state.selected_field = field + 1;
                 }
-                KeyCode::Left | KeyCode::Char('h') => {
+                Some(Action::SettingDecrease) => {
                     change = adjust_setting(&mut cs.settings_state, field, -1, cava_ok);
                     if let Some(c) = change {
                         let msg = change_message(&cs.settings_state, c);
                         cs.notify(msg);
                     }
                 }
-                KeyCode::Right | KeyCode::Char('l' | ' ') | KeyCode::Enter => {
+                Some(Action::SettingIncrease) => {
                     change = adjust_setting(&mut cs.settings_state, field, 1, cava_ok);
                     if let Some(c) = change {
                         let msg = change_message(&cs.settings_state, c);

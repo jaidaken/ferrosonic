@@ -11,6 +11,8 @@ mod input_queue;
 mod input_server;
 mod input_settings;
 mod input_songs;
+pub mod keys;
+pub mod keyspec;
 pub mod lifecycle;
 pub mod lyrics;
 pub mod models;
@@ -18,6 +20,7 @@ mod mouse;
 mod mouse_library;
 mod mouse_playlists;
 pub mod page_state;
+pub mod paging;
 pub mod spawn_daemon;
 pub mod state;
 

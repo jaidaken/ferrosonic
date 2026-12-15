@@ -6,10 +6,11 @@ mod common;
 use common::{render_styled, song, FakeSubsonic};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ferrosonic::app::client_state::ClientState;
+use ferrosonic::app::keys::Keymap;
 use ferrosonic::app::lyrics::{LyricsLoad, LyricsState, LYRICS_CACHE_CAP};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
-use ferrosonic::config::Config;
+use ferrosonic::config::{Config, KeyValue, KeysConfig};
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::client::SubsonicClient;
 use ferrosonic::subsonic::models::{LyricLine, Lyrics};
@@ -261,31 +262,87 @@ fn key(c: KeyCode) -> KeyEvent {
     KeyEvent::new(c, KeyModifiers::NONE)
 }
 
+const PAGE_ROWS: usize = 10;
+
+fn press(s: &mut LyricsState, map: &Keymap, c: KeyCode) -> bool {
+    s.handle_action(map.lyrics_action(&key(c), s.open), PAGE_ROWS)
+}
+
 #[test]
 fn keys_open_scroll_and_close_the_view() {
+    let map = Keymap::default();
     let mut s = LyricsState::default();
-    assert!(!s.handle_key(KeyCode::Char('j')), "closed view ignores j");
-    assert!(!s.handle_key(KeyCode::Esc), "closed view ignores Esc");
-    assert!(s.handle_key(KeyCode::Char('y')));
+    assert!(
+        !press(&mut s, &map, KeyCode::Char('j')),
+        "closed view ignores j"
+    );
+    assert!(
+        !press(&mut s, &map, KeyCode::Esc),
+        "closed view ignores Esc"
+    );
+    assert!(press(&mut s, &map, KeyCode::Char('y')));
     assert!(s.open);
-    assert!(s.handle_key(KeyCode::Char('j')));
-    assert!(s.handle_key(KeyCode::Down));
+    assert!(press(&mut s, &map, KeyCode::Char('j')));
+    assert!(press(&mut s, &map, KeyCode::Down));
     assert_eq!(s.scroll, 2);
-    assert!(s.handle_key(KeyCode::Char('k')));
+    assert!(press(&mut s, &map, KeyCode::Char('k')));
     assert_eq!(s.scroll, 1);
-    assert!(s.handle_key(KeyCode::PageDown));
+    assert!(press(&mut s, &map, KeyCode::PageDown));
     assert_eq!(s.scroll, 11);
-    assert!(s.handle_key(KeyCode::PageUp));
-    assert!(s.handle_key(KeyCode::Home));
+    assert!(press(&mut s, &map, KeyCode::PageUp));
+    assert_eq!(s.scroll, 1);
+    assert!(press(&mut s, &map, KeyCode::End));
+    assert_eq!(s.scroll, usize::MAX);
+    assert!(press(&mut s, &map, KeyCode::Home));
     assert_eq!(s.scroll, 0);
-    assert!(s.handle_key(KeyCode::Up), "scroll stops at the top");
+    assert!(press(&mut s, &map, KeyCode::Up), "scroll stops at the top");
     assert_eq!(s.scroll, 0);
-    assert!(!s.handle_key(KeyCode::Char('p')), "other keys pass through");
-    assert!(s.handle_key(KeyCode::Esc));
+    assert!(
+        !press(&mut s, &map, KeyCode::Char('p')),
+        "other keys pass through"
+    );
+    assert!(press(&mut s, &map, KeyCode::Esc));
     assert!(!s.open);
     s.open_view();
-    assert!(s.handle_key(KeyCode::Char('y')));
+    assert!(press(&mut s, &map, KeyCode::Char('y')));
     assert!(!s.open, "y closes an open view");
+}
+
+#[test]
+fn page_keys_move_by_the_height_handed_in() {
+    let map = Keymap::default();
+    let mut s = LyricsState::default();
+    s.open_view();
+    s.handle_action(map.lyrics_action(&key(KeyCode::PageDown), true), 4);
+    assert_eq!(s.scroll, 4);
+    s.handle_action(map.lyrics_action(&key(KeyCode::PageUp), true), 3);
+    assert_eq!(s.scroll, 1);
+}
+
+#[test]
+fn rebound_lyrics_keys_drive_the_view_and_the_old_ones_stop() {
+    let mut cfg = KeysConfig::new();
+    cfg.insert("lyrics".into(), KeyValue::One("f7".into()));
+    cfg.insert("lyrics_close".into(), KeyValue::One("q".into()));
+    cfg.insert("page_down".into(), KeyValue::One("f8".into()));
+    let (map, warnings) = Keymap::from_config(&cfg);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut s = LyricsState::default();
+    assert!(
+        !press(&mut s, &map, KeyCode::Char('y')),
+        "old toggle key is free"
+    );
+    assert!(press(&mut s, &map, KeyCode::F(7)));
+    assert!(s.open);
+    assert!(press(&mut s, &map, KeyCode::F(8)));
+    assert_eq!(s.scroll, PAGE_ROWS);
+    assert!(
+        !press(&mut s, &map, KeyCode::PageDown),
+        "old page key is free"
+    );
+    assert!(!press(&mut s, &map, KeyCode::Esc), "old close key is free");
+    assert!(press(&mut s, &map, KeyCode::Char('q')));
+    assert!(!s.open);
 }
 
 #[test]
@@ -407,6 +464,32 @@ async fn y_toggles_the_view_and_a_page_key_closes_it() {
     let cs = app.client_state.read().await;
     assert!(!cs.lyrics.open, "page switch closes the view");
     assert_eq!(cs.page, Page::Queue);
+}
+
+#[tokio::test]
+#[serial]
+async fn the_open_view_scrolls_and_closes_through_the_keymap() {
+    let fake = FakeSubsonic::start().await;
+    let (mut app, _dir) = app_on(&fake).await;
+    let mut cfg = KeysConfig::new();
+    cfg.insert("lyrics".into(), KeyValue::One("f7".into()));
+    cfg.insert("down".into(), KeyValue::One("x".into()));
+    let (map, warnings) = Keymap::from_config(&cfg);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    app.client_state.write().await.keymap = std::sync::Arc::new(map);
+    app.handle_key(key(KeyCode::Char('y'))).await.unwrap();
+    assert!(
+        !app.client_state.read().await.lyrics.open,
+        "old key is free"
+    );
+    app.handle_key(key(KeyCode::F(7))).await.unwrap();
+    assert!(app.client_state.read().await.lyrics.open);
+    app.handle_key(key(KeyCode::Char('x'))).await.unwrap();
+    assert_eq!(app.client_state.read().await.lyrics.scroll, 1);
+    app.handle_key(key(KeyCode::Char('j'))).await.unwrap();
+    assert_eq!(app.client_state.read().await.lyrics.scroll, 1, "j unbound");
+    app.handle_key(key(KeyCode::Esc)).await.unwrap();
+    assert!(!app.client_state.read().await.lyrics.open);
 }
 
 #[tokio::test]
@@ -567,4 +650,21 @@ fn open_view_replaces_the_page_and_its_footer_keys() {
     let s = render_styled(120, H, &daemon, &mut client);
     assert!(s.row_of("QueuedSong").is_some(), "page back after close");
     assert!(s.text().contains("y:Lyrics"), "global hint lists y");
+}
+
+#[test]
+fn footer_hints_read_the_rebound_lyrics_keys() {
+    let mut cfg = KeysConfig::new();
+    cfg.insert("lyrics".into(), KeyValue::One("f7".into()));
+    cfg.insert("lyrics_close".into(), KeyValue::One("q".into()));
+    let (map, warnings) = Keymap::from_config(&cfg);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (daemon, mut client) = view(Some(LyricsLoad::Missing));
+    client.keymap = std::sync::Arc::new(map);
+    let s = render_styled(120, H, &daemon, &mut client);
+    assert!(s.text().contains("F7/q:Close lyrics"), "open view hint");
+    client.lyrics.open = false;
+    let s = render_styled(120, H, &daemon, &mut client);
+    assert!(s.text().contains("F7:Lyrics"), "global hint");
+    assert!(!s.text().contains("y:Lyrics"));
 }
