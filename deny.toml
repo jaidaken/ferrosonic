@@ -7,10 +7,6 @@ ignore = [
     # paste: unmaintained, not vulnerable. Pulled transitively by ratatui
     # 0.28 (tui-tree-widget) and 0.29; no fixed release exists.
     "RUSTSEC-2024-0436",
-    # rand 0.9 unsoundness only triggers via a custom logger calling
-    # rand::rng(); rand 0.9 is a dev-only dep (proptest), the shipped binary
-    # uses rand 0.8 and no such logger exists.
-    "RUSTSEC-2026-0097",
 ]
 
 [licenses]
