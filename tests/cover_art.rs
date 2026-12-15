@@ -4,8 +4,7 @@ use ferrosonic::ui::cover_art::CoverArtState;
 use ratatui_image::picker::{Picker, ProtocolType};
 
 fn build_state_with_picker() -> CoverArtState {
-    let mut picker = Picker::from_fontsize((8, 16));
-    picker.set_protocol_type(ProtocolType::Halfblocks);
+    let picker = Picker::halfblocks();
     CoverArtState {
         picker: Some(picker),
         protocol_type: Some(ProtocolType::Halfblocks),

@@ -18,8 +18,7 @@ fn tiny_png() -> Vec<u8> {
 }
 
 fn state_with_chafa_cache(width: u16, height: u16) -> CoverArtState {
-    let mut picker = Picker::from_fontsize((8, 16));
-    picker.set_protocol_type(ProtocolType::Halfblocks);
+    let picker = Picker::halfblocks();
     let img = image::load_from_memory(&tiny_png()).unwrap();
     let cells: Vec<chafa_ext::EncodedCell> = (0..(width as usize * height as usize))
         .map(|i| chafa_ext::EncodedCell {

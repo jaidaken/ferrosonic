@@ -168,5 +168,16 @@ pub enum UiError {
     Input(std::io::Error),
 }
 
+impl UiError {
+    /// Wrap a draw failure from any ratatui backend; each backend has its own error type.
+    pub(crate) fn render<E: std::error::Error + Send + Sync + 'static>(e: E) -> Self {
+        let boxed: Box<dyn std::error::Error + Send + Sync> = e.into();
+        Self::Render(match boxed.downcast::<std::io::Error>() {
+            Ok(io) => *io,
+            Err(other) => std::io::Error::other(other),
+        })
+    }
+}
+
 /// Crate-wide result alias over [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;

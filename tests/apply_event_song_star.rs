@@ -75,7 +75,7 @@ async fn song_star_changed_updates_queue_and_random_and_caches_and_np() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,
@@ -119,7 +119,7 @@ async fn song_star_changed_unstar_clears_marker_everywhere() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,
@@ -165,7 +165,7 @@ async fn apply_event_now_playing_when_disabled_skips_cover_fetch() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,
@@ -187,7 +187,7 @@ async fn apply_event_now_playing_with_same_cover_id_skips_fetch() {
     }
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: Some("same-id".into()),

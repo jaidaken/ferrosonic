@@ -463,11 +463,12 @@ impl App {
     ) -> Result<(), Error>
     where
         B: ratatui::backend::Backend,
+        B::Error: Send + Sync + 'static,
         E: event_source::EventSource,
     {
         // Paint the alt screen to the default bg; cells ratatui never writes
         // otherwise keep the terminal's blank screen, which renders black.
-        terminal.clear().map_err(UiError::Render)?;
+        clear_screen(terminal).map_err(UiError::render)?;
         // a closed terminal can leave source.next blocked for good (crossterm spins on read() = 0)
         let quit_wake = self.client_state.read().await.quit_wake.clone();
         loop {
@@ -485,7 +486,7 @@ impl App {
                 let resized = matches!(ev, crossterm::event::Event::Resize(_, _));
                 self.handle_event(ev).await?;
                 if resized {
-                    terminal.clear().map_err(UiError::Render)?;
+                    clear_screen(terminal).map_err(UiError::render)?;
                 }
             }
             self.read_cava_output().await;
@@ -509,10 +510,11 @@ impl App {
     /// Returns an `Error` if the daemon request fails.
     // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
     #[allow(clippy::significant_drop_tightening)]
-    pub async fn draw_once<B: ratatui::backend::Backend>(
-        &mut self,
-        terminal: &mut Terminal<B>,
-    ) -> Result<(), Error> {
+    pub async fn draw_once<B>(&mut self, terminal: &mut Terminal<B>) -> Result<(), Error>
+    where
+        B: ratatui::backend::Backend,
+        B::Error: Send + Sync + 'static,
+    {
         let ds = self.daemon_state.read().await;
         let mut cs = self.client_state.write().await;
         let mut bundle = AppState {
@@ -522,7 +524,7 @@ impl App {
         let cover_art = self.cover_art.clone();
         terminal
             .draw(|frame| ui::draw(frame, &mut bundle, &cover_art))
-            .map_err(UiError::Render)?;
+            .map_err(UiError::render)?;
         Ok(())
     }
 
@@ -536,4 +538,17 @@ impl App {
         let mut cs = self.client_state.write().await;
         cs.check_notification_timeout();
     }
+}
+
+/// Clear the whole screen and repaint every cell on the next draw.
+///
+/// `Terminal::clear` also reads the cursor position, a terminal round trip that
+/// fails on a terminal that never answers.
+fn clear_screen<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    terminal
+        .backend_mut()
+        .clear_region(ratatui::backend::ClearType::All)?;
+    // Between draws both buffers are reset by this swap, so the next draw diffs against blank.
+    terminal.swap_buffers();
+    Ok(())
 }

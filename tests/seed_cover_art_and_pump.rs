@@ -143,7 +143,7 @@ async fn apply_event_now_playing_with_cover_art_enabled_fetches_image() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,
@@ -203,7 +203,7 @@ async fn apply_event_now_playing_clears_cover_when_no_cover_id() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,
@@ -235,7 +235,7 @@ async fn apply_event_config_changed_enables_cover_art_fetches() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,
@@ -258,7 +258,7 @@ async fn apply_event_config_changed_disables_cover_art_clears_guard() {
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {
-            picker: Some(ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: Some(ratatui_image::picker::Picker::halfblocks()),
             protocol_type: Some(ratatui_image::picker::ProtocolType::Halfblocks),
             cell_size: (8, 16),
             current_id: None,

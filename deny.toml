@@ -3,11 +3,6 @@ all-features = true
 
 [advisories]
 yanked = "warn"
-ignore = [
-    # paste: unmaintained, not vulnerable. Pulled transitively by ratatui
-    # 0.28 (tui-tree-widget) and 0.29; no fixed release exists.
-    "RUSTSEC-2024-0436",
-]
 
 [licenses]
 allow = [

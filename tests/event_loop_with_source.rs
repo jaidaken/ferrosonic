@@ -184,3 +184,86 @@ async fn loop_ends_on_quit_request_while_the_source_never_returns(
     assert!(fx.app.should_quit().await);
     Ok(())
 }
+
+/// `TestBackend` that refuses a cursor-position query, like a terminal that never answers DSR.
+struct NoCursorQueryBackend(TestBackend);
+
+fn never<T>(e: std::convert::Infallible) -> T {
+    match e {}
+}
+
+impl ratatui::backend::Backend for NoCursorQueryBackend {
+    type Error = std::io::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> std::io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        self.0.draw(content).map_err(never)
+    }
+
+    fn hide_cursor(&mut self) -> std::io::Result<()> {
+        self.0.hide_cursor().map_err(never)
+    }
+
+    fn show_cursor(&mut self) -> std::io::Result<()> {
+        self.0.show_cursor().map_err(never)
+    }
+
+    fn get_cursor_position(&mut self) -> std::io::Result<ratatui::layout::Position> {
+        Err(std::io::Error::other("cursor position query"))
+    }
+
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+        &mut self,
+        position: P,
+    ) -> std::io::Result<()> {
+        self.0.set_cursor_position(position).map_err(never)
+    }
+
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.0.clear().map_err(never)
+    }
+
+    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> std::io::Result<()> {
+        self.0.clear_region(clear_type).map_err(never)
+    }
+
+    fn size(&self) -> std::io::Result<ratatui::layout::Size> {
+        self.0.size().map_err(never)
+    }
+
+    fn window_size(&mut self) -> std::io::Result<ratatui::backend::WindowSize> {
+        self.0.window_size().map_err(never)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush().map_err(never)
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn resize_repaints_the_whole_screen_without_a_cursor_query(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut fx = build_app().await;
+    let mut terminal = Terminal::new(NoCursorQueryBackend(TestBackend::new(80, 24)))?;
+    let (tx, mut source) = ChannelEventSource::new();
+    tx.send(Event::Resize(80, 24)).await?;
+    tx.send(key_event(KeyCode::Char('q'))).await?;
+
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        fx.app.run_with_source(&mut terminal, &mut source),
+    )
+    .await??;
+
+    let mut fresh = Terminal::new(TestBackend::new(80, 24))?;
+    fx.app.draw_once(&mut fresh).await?;
+    assert_eq!(
+        terminal.backend().0.buffer(),
+        fresh.backend().buffer(),
+        "the frame after a resize clear must repaint every cell"
+    );
+    Ok(())
+}

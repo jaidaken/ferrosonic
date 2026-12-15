@@ -7,6 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::Frame;
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::StatefulImage;
@@ -60,6 +61,12 @@ pub fn cover_fetch_size(cell_h: u16, rows: u8) -> u32 {
     let px = u32::from(cell_h) * u32::from(rows);
     px.next_multiple_of(256).clamp(512, 1024)
 }
+
+/// Cell size assumed when neither the tty nor the terminal probe reports one.
+const FALLBACK_CELL: (u16, u16) = (8, 16);
+
+/// Wait for the terminal's graphics-capability answer; a silent terminal delays startup this long.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn query_cell_size() -> Option<(u16, u16)> {
     use std::os::unix::io::AsRawFd;
@@ -150,33 +157,38 @@ impl CoverArtState {
         let queried_cell = query_cell_size();
         probe_chafa();
 
-        let (picker, protocol_type) = match Picker::from_query_stdio() {
+        let options = QueryStdioOptions {
+            timeout: PROBE_TIMEOUT,
+            ..QueryStdioOptions::default()
+        };
+        let (picker, protocol_type, picker_cell) = match Picker::from_query_stdio_with_options(
+            options,
+        ) {
             Ok(picker) => {
                 let pt = picker.protocol_type();
-                let picker_fs = picker.font_size();
+                let fs = picker.font_size();
+                let picker_fs = (fs.width, fs.height);
                 let cell_size = queried_cell.unwrap_or(picker_fs);
                 info!(
                     "Cover-art picker initialised: protocol={:?} cell_size={:?} (picker reported {:?})",
                     pt, cell_size, picker_fs
                 );
-                (Some(picker), Some(pt))
+                (Some(picker), Some(pt), picker_fs)
             }
             Err(e) => {
                 warn!(
                     "Cover-art terminal probe failed ({}); falling back to half-blocks",
                     e
                 );
-                let mut picker = Picker::from_fontsize((8, 16));
-                picker.set_protocol_type(ProtocolType::Halfblocks);
-                (Some(picker), Some(ProtocolType::Halfblocks))
+                (
+                    Some(Picker::halfblocks()),
+                    Some(ProtocolType::Halfblocks),
+                    FALLBACK_CELL,
+                )
             }
         };
 
-        let cell_size = queried_cell.unwrap_or_else(|| {
-            picker
-                .as_ref()
-                .map_or((10, 20), ratatui_image::picker::Picker::font_size)
-        });
+        let cell_size = queried_cell.unwrap_or(picker_cell);
 
         Self {
             picker,

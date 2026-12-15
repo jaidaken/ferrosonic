@@ -19,8 +19,8 @@ path = "src/bin/ferrosonic.rs"
 tokio = { version = "1", features = ["full", "sync", "process", "signal"] }
 
 # Terminal UI
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30"
+crossterm = "0.29"
 
 # HTTP client for Subsonic API. rustls (not openssl) so the release
 # binary can be statically linked against musl and run on any distro.
@@ -82,10 +82,10 @@ vt100 = "0.15"
 # Cover-art display: ratatui-image autodetects kitty / iTerm2 / sixel
 # and falls back to half-blocks in terminals without image support.
 # `image` is the JPEG/PNG decoder ratatui-image consumes.
-ratatui-image = { version = "8", default-features = false, features = ["chafa"] }
+ratatui-image = { version = "11", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
-# Direct libchafa wrapper for high-quality halfblocks (ratatui-image's
-# bundled chafa wrapper doesn't expose dither / work-factor knobs).
+# Direct libchafa wrapper for high-quality halfblocks, loaded at runtime
+# (ratatui-image's chafa features link libchafa at build time instead).
 libloading = "0.8"
 
 # Live tokio runtime introspection (opt-in via --features console). Heavyweight

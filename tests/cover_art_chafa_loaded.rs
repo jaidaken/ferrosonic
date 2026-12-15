@@ -48,8 +48,7 @@ fn tiny_png() -> Vec<u8> {
 }
 
 fn state() -> CoverArtState {
-    let mut picker = Picker::from_fontsize((8, 16));
-    picker.set_protocol_type(ProtocolType::Halfblocks);
+    let picker = Picker::halfblocks();
     CoverArtState {
         picker: Some(picker),
         protocol_type: Some(ProtocolType::Halfblocks),
