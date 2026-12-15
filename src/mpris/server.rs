@@ -168,7 +168,7 @@ impl RootInterface for MprisPlayer {
 
     async fn quit(&self) -> fdo::Result<()> {
         let mut cs = self.client_state.write().await;
-        cs.should_quit = true;
+        cs.request_quit();
         drop(cs);
         Ok(())
     }

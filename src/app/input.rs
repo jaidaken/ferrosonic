@@ -65,7 +65,7 @@ impl App {
             match key.code {
                 KeyCode::Char('y' | 'Y') => {
                     state.client.quit_prompt = false;
-                    state.client.should_quit = true;
+                    state.client.request_quit();
                     let _ = state;
                     drop(cs);
                     drop(ds);
@@ -74,7 +74,7 @@ impl App {
                 }
                 KeyCode::Char('n' | 'N') => {
                     state.client.quit_prompt = false;
-                    state.client.should_quit = true;
+                    state.client.request_quit();
                     return Ok(());
                 }
                 KeyCode::Esc => {
@@ -157,7 +157,7 @@ impl App {
                 if state.client.daemon_backed {
                     state.client.quit_prompt = true;
                 } else {
-                    state.client.should_quit = true;
+                    state.client.request_quit();
                 }
                 return Ok(());
             }

@@ -4,8 +4,7 @@ use crate::app::state::SharedClientState;
 
 /// Pure function: sets the quit flag. Tests call this directly.
 pub async fn handle_signal_received(client_state: SharedClientState) {
-    let mut s = client_state.write().await;
-    s.should_quit = true;
+    client_state.write().await.request_quit();
 }
 
 /// Spawn a task that resolves `signal_fut` then sets `should_quit`; tests pass any Future, production passes `wait_for_unix_quit_signal()`.

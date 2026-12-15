@@ -131,7 +131,7 @@ pub async fn apply_event(
         DaemonEvent::Shutdown => {
             let mut cs = client_state.write().await;
             cs.notify_error("Daemon shut down, disconnecting");
-            cs.should_quit = true;
+            cs.request_quit();
         }
     }
 }

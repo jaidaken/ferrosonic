@@ -151,3 +151,36 @@ async fn loop_returns_ok_when_quit_via_state_flag() {
         .unwrap();
     assert!(fx.app.should_quit().await);
 }
+
+/// Event source standing in for crossterm reading a closed terminal: `next` never returns.
+struct StuckSource;
+
+#[async_trait::async_trait]
+impl ferrosonic::app::event_source::EventSource for StuckSource {
+    async fn next(&mut self, _timeout: Duration) -> Option<Event> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn loop_ends_on_quit_request_while_the_source_never_returns(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut fx = build_app().await;
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend)?;
+    let cs = fx.app.client_state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cs.write().await.request_quit();
+    });
+
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        fx.app.run_with_source(&mut terminal, &mut StuckSource),
+    )
+    .await??;
+
+    assert!(fx.app.should_quit().await);
+    Ok(())
+}

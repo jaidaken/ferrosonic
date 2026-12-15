@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **Closing the terminal now ends ferrosonic.** When its terminal closed, the
+  TUI stayed alive and used a full CPU core: crossterm reads the closed
+  terminal in a loop that never returns, so the event loop never saw the
+  SIGHUP quit. A quit from a signal, MPRIS, the daemon or a key now wakes the
+  event loop at once, and the process exits.
 - **Tracks no longer skip after a server login lockout.** In daemon mode the
   MPRIS cover-art URL was signed in the TUI, which holds no password, so every
   desktop widget fetch was a failed login. Navidrome then locked the account

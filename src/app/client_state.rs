@@ -30,8 +30,10 @@ pub struct ClientState {
     pub settings_state: SettingsState,
     /// Active footer notification, if any.
     pub notification: Option<Notification>,
-    /// Set to end the main event loop.
+    /// Set to end the main event loop; write it through `request_quit`.
     pub should_quit: bool,
+    /// Wakes the event loop when a quit arrives while it waits on terminal input.
+    pub quit_wake: std::sync::Arc<tokio::sync::Notify>,
     /// Whether playback is served by a separate daemon process (vs in-process).
     /// Gates the quit-confirm prompt: in-process has no daemon to leave running.
     pub daemon_backed: bool,
@@ -52,6 +54,12 @@ pub struct ClientState {
 pub const VOLUME_SLIDER_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl ClientState {
+    /// End the main event loop, also while it waits on a terminal read that never returns.
+    pub fn request_quit(&mut self) {
+        self.should_quit = true;
+        self.quit_wake.notify_one();
+    }
+
     /// True while the transient volume slider should replace the progress bar.
     #[must_use]
     pub fn volume_slider_visible(&self) -> bool {

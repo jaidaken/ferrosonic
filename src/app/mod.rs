@@ -468,13 +468,20 @@ impl App {
         // Paint the alt screen to the default bg; cells ratatui never writes
         // otherwise keep the terminal's blank screen, which renders black.
         terminal.clear().map_err(UiError::Render)?;
+        // a closed terminal can leave source.next blocked for good (crossterm spins on read() = 0)
+        let quit_wake = self.client_state.read().await.quit_wake.clone();
         loop {
             let tick_rate = self.tick_rate();
             self.draw_once(terminal).await?;
             if self.should_quit().await {
                 break;
             }
-            if let Some(ev) = source.next(tick_rate).await {
+            let next = tokio::select! {
+                biased;
+                () = quit_wake.notified() => break,
+                ev = source.next(tick_rate) => ev,
+            };
+            if let Some(ev) = next {
                 let resized = matches!(ev, crossterm::event::Event::Resize(_, _));
                 self.handle_event(ev).await?;
                 if resized {
