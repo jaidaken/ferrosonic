@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Cargo package name is now `ferrosonic-tui`.** The `ferrosonic` name on
+  crates.io belongs to the ferrosonic-ng fork, so this project publishes as
+  `ferrosonic-tui`. The binary, the config directory and the library name stay
+  `ferrosonic`.
+
 ## [0.8.0] - 2026-12-16
 
 ### Added

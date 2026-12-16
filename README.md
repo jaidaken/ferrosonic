@@ -68,6 +68,14 @@ curl -sSf https://raw.githubusercontent.com/jaidaken/ferrosonic/master/install.s
 
 The install drops a single `ferrosonic` binary into `/usr/local/bin/`. It runs as the TUI by default and re-launches itself in the background as the daemon when persistent playback is enabled.
 
+### Cargo
+
+```bash
+cargo install ferrosonic-tui
+```
+
+The crate is named `ferrosonic-tui`; the installed binary is `ferrosonic`. The `ferrosonic` crate on crates.io is a different project (the ferrosonic-ng fork), with its own versions and bug tracker.
+
 ### Build from Source
 
 If you prefer to build from source, you'll also need: Rust toolchain, pkg-config, OpenSSL dev headers, and D-Bus dev headers. Then:

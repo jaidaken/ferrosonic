@@ -1073,7 +1073,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrosonic"
+name = "ferrosonic-tui"
 version = "0.8.0"
 dependencies = [
  "anyhow",
