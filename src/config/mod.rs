@@ -132,7 +132,7 @@ pub struct Config {
     #[serde(rename = "CavaLowFreq", default = "Config::default_cava_low_freq")]
     pub cava_low_freq: u32,
 
-    /// Highest visualiser frequency in Hz (2000..=20000).
+    /// Highest visualiser frequency in Hz (2000..=24000).
     #[serde(rename = "CavaHighFreq", default = "Config::default_cava_high_freq")]
     pub cava_high_freq: u32,
 

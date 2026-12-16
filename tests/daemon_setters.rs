@@ -148,7 +148,7 @@ async fn set_cava_view_persists_and_clamps() -> R {
     let c = td.state.read().await.config.clone();
     assert_eq!(
         (c.cava_bands, c.cava_low_freq, c.cava_high_freq, c.cava_axes),
-        (8, 10, 20000, false)
+        (8, 10, 24000, false)
     );
     Ok(())
 }

@@ -239,7 +239,7 @@ fn settings_help_text(sel: usize, cava_ok: bool, keymap: &Keymap) -> String {
         2 => "cava is not installed on this system".to_string(),
         3 if cava_ok => format!("{arrows} to set the band count (Auto, or 8-256 in steps of 8)"),
         4 if cava_ok => format!("{arrows} to set the lowest frequency shown (10 Hz-500 Hz)"),
-        5 if cava_ok => format!("{arrows} to set the highest frequency shown (2 kHz-20 kHz)"),
+        5 if cava_ok => format!("{arrows} to set the highest frequency shown (2 kHz-24 kHz)"),
         6 if cava_ok => {
             format!("{change} to toggle axes (level is relative to the loudest bar, not dB)")
         }

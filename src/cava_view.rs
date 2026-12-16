@@ -13,8 +13,8 @@ pub const LEVEL_GUTTER: u16 = 5;
 
 const BANDS_STEP: u16 = 8;
 const LOW_FREQS: [u32; 10] = [10, 20, 30, 50, 80, 100, 150, 200, 300, 500];
-const HIGH_FREQS: [u32; 10] = [
-    2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000, 18000, 20000,
+const HIGH_FREQS: [u32; 12] = [
+    2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000, 18000, 20000, 22000, 24000,
 ];
 const FREQ_TICKS: [(u32, &str); 10] = [
     (20, "20Hz"),
@@ -68,7 +68,7 @@ impl CavaView {
     /// ```
     /// use ferrosonic::cava_view::CavaView;
     /// let v = CavaView { bands: 3, low_hz: 1, high_hz: 99999, axes: true }.clamped();
-    /// assert_eq!((v.bands, v.low_hz, v.high_hz), (8, 10, 20000));
+    /// assert_eq!((v.bands, v.low_hz, v.high_hz), (8, 10, 24000));
     /// ```
     #[must_use]
     pub fn clamped(self) -> Self {
@@ -298,7 +298,7 @@ mod tests {
             axes: false,
         }
         .clamped();
-        assert_eq!((v.bands, v.low_hz, v.high_hz), (256, 500, 20000));
+        assert_eq!((v.bands, v.low_hz, v.high_hz), (256, 500, 24000));
     }
 
     #[test]
@@ -322,13 +322,19 @@ mod tests {
         assert_eq!(v.step_low(-1), 10);
         assert_eq!(v.step_high(1), 20000);
         assert_eq!(v.step_high(-1), 16000);
-        let top = CavaView {
-            low_hz: 500,
+        let at_20k = CavaView {
             high_hz: 20000,
             ..v
         };
+        assert_eq!(at_20k.step_high(1), 22000);
+        let top = CavaView {
+            low_hz: 500,
+            high_hz: 24000,
+            ..v
+        };
         assert_eq!(top.step_low(1), 500);
-        assert_eq!(top.step_high(1), 20000);
+        assert_eq!(top.step_high(1), 24000);
+        assert_eq!(top.step_high(-1), 22000);
     }
 
     #[test]

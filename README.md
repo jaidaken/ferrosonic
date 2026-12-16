@@ -151,7 +151,7 @@ ReplayGainPreamp = 0
 | `CavaSize` | Cava pane height percentage (10-80, step 5) |
 | `CavaBands` | Visualiser band count: `0` fills the width with one band per column (default), otherwise 8-256 (the Settings page steps by 8) |
 | `CavaLowFreq` | Lowest frequency shown in Hz, 10-500 (default 10) |
-| `CavaHighFreq` | Highest frequency shown in Hz, 2000-20000 (default 18000) |
+| `CavaHighFreq` | Highest frequency shown in Hz, 2000-24000 (default 18000) |
 | `CavaAxes` | `true` draws a frequency axis under the bars and a level axis on the left (default `false`). The level axis is relative to the loudest bar, not dB: cava reports a normalised height. |
 | `AutoContinue` | Fetch fresh random songs and keep playing when the queue ends |
 | `RepeatMode` | Queue repeat: `"Off"`, `"One"`, or `"All"` |

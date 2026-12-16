@@ -33,7 +33,7 @@
 
 - **Visualiser bands, frequency range and axes (#35).** Four new Settings rows
   under Cava Size and four config keys: `CavaBands` (`Auto`, or 8 to 256 in
-  steps of 8), `CavaLowFreq` (10 to 500 Hz), `CavaHighFreq` (2 to 20 kHz) and
+  steps of 8), `CavaLowFreq` (10 to 500 Hz), `CavaHighFreq` (2 to 24 kHz) and
   `CavaAxes`. With axes on, a frequency axis under the bars labels 20Hz to 20kHz
   at the band that holds each frequency on cava's log scale, and a level axis on
   the left reads 100%, 50% and 0%. Cava reports a normalised bar height, not dB,
