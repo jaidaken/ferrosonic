@@ -1,6 +1,7 @@
 //! ui/widget_cava.rs: every render branch + color conversion.
 
 use ferrosonic::app::state::{CavaColor, CavaRow, CavaSpan};
+use ferrosonic::cava_user::CavaUserConfig;
 use ferrosonic::cava_view::{band_layout, freq_ticks, CavaView, LEVEL_GUTTER};
 use ferrosonic::ui::widget_cava::CavaWidget;
 use ratatui::buffer::Buffer;
@@ -140,7 +141,7 @@ fn cava_widget_without_axes_draws_bars_from_the_left_edge() {
     let view = CavaView::default();
     let mut buf = Buffer::empty(Rect::new(0, 0, 40, 4));
     CavaWidget::new(&rows)
-        .with_view(view, Color::Gray)
+        .with_view(view.resolve(&CavaUserConfig::default()), Color::Gray)
         .render(buf.area, &mut buf);
     assert_eq!(row_text(&buf, 0), "#".repeat(40));
     assert_eq!(row_text(&buf, 3).trim(), "", "no axis row without axes");
@@ -149,7 +150,7 @@ fn cava_widget_without_axes_draws_bars_from_the_left_edge() {
 #[test]
 fn cava_widget_centres_bars_when_fixed_bands_leave_a_remainder() {
     let view = CavaView {
-        bands: 12,
+        bands: Some(12),
         ..CavaView::default()
     };
     let layout = band_layout(40, 12);
@@ -157,7 +158,7 @@ fn cava_widget_centres_bars_when_fixed_bands_leave_a_remainder() {
     let rows = bar_rows(2, 36);
     let mut buf = Buffer::empty(Rect::new(0, 0, 40, 2));
     CavaWidget::new(&rows)
-        .with_view(view, Color::Gray)
+        .with_view(view.resolve(&CavaUserConfig::default()), Color::Gray)
         .render(buf.area, &mut buf);
     assert_eq!(row_text(&buf, 0), format!("  {}  ", "#".repeat(36)));
 }
@@ -172,7 +173,7 @@ fn cava_widget_axes_draw_level_labels_left_and_frequency_labels_below() {
     let rows = bar_rows(9, usize::from(plot_w));
     let mut buf = Buffer::empty(Rect::new(0, 0, 60, 10));
     CavaWidget::new(&rows)
-        .with_view(view, Color::Gray)
+        .with_view(view.resolve(&CavaUserConfig::default()), Color::Gray)
         .render(buf.area, &mut buf);
 
     assert!(
@@ -196,7 +197,7 @@ fn cava_widget_axes_draw_level_labels_left_and_frequency_labels_below() {
     );
 
     let axis = row_text(&buf, 9);
-    let ticks = freq_ticks(band_layout(plot_w, 0), view.low_hz, view.high_hz);
+    let ticks = freq_ticks(band_layout(plot_w, 0), 10, 18000);
     assert!(ticks.len() >= 4, "{ticks:?}");
     for (start, label) in ticks {
         let at = usize::from(LEVEL_GUTTER + start);
@@ -214,7 +215,7 @@ fn cava_widget_axes_on_a_one_row_area_keep_the_axis_row() {
     let rows = bar_rows(1, 40);
     let mut buf = Buffer::empty(Rect::new(0, 0, 45, 1));
     CavaWidget::new(&rows)
-        .with_view(view, Color::Gray)
+        .with_view(view.resolve(&CavaUserConfig::default()), Color::Gray)
         .render(buf.area, &mut buf);
     assert!(row_text(&buf, 0).contains("Hz"), "{}", row_text(&buf, 0));
 }

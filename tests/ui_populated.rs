@@ -92,11 +92,11 @@ fn settings_page_renders_all_sections() {
     // Section headings live in the settings page renderer.
     for expected in [
         "Display",
+        "Visualizer",
         "Now Playing",
         "Playback",
         "System",
         "Theme",
-        "Cava",
         "Cover Art",
         "Repeat",
         "Daemon",
@@ -107,6 +107,27 @@ fn settings_page_renders_all_sections() {
             expected,
             frame
         );
+    }
+}
+
+#[test]
+fn an_open_visualizer_section_shows_each_value_with_its_source() {
+    use ferrosonic::app::settings_rows::SettingsSection;
+    let (daemon, mut client) = build_state();
+    client.page = Page::Settings;
+    client.cava_available = true;
+    let s = &mut client.settings_state;
+    s.set_open(SettingsSection::Visualizer, true);
+    s.cava_user = ferrosonic::cava_user::CavaUserConfig::parse("[general]\nframerate = 30\n");
+    s.cava_view.high_hz = Some(12000);
+    let frame = render(120, 60, &daemon, &mut client);
+    for expected in [
+        "Cava Framerate    30 fps (cava config)",
+        "Cava High Freq    12000 Hz  ",
+        "Cava Low Freq     10 Hz (default)",
+        "Cava Colors       Auto (theme)",
+    ] {
+        assert!(frame.contains(expected), "missing {expected:?}\n{frame}");
     }
 }
 

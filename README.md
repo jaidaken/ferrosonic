@@ -129,10 +129,9 @@ Theme = "Default"
 Daemon = true
 Cava = false
 CavaSize = 40
-CavaBands = 0
-CavaLowFreq = 10
-CavaHighFreq = 18000
 CavaAxes = false
+CavaColors = "Auto"
+ConfigVersion = 1
 AutoContinue = false
 RepeatMode = "Off"
 CoverArt = false
@@ -157,10 +156,10 @@ ReplayGainPreamp = 0
 | `Daemon` | `true` (default) auto-spawns the background daemon; `false` runs single-process |
 | `Cava` | Enable the cava visualizer pane |
 | `CavaSize` | Cava pane height percentage (10-80, step 5) |
-| `CavaBands` | Visualiser band count: `0` fills the width with one band per column (default), otherwise 8-256 (the Settings page steps by 8) |
-| `CavaLowFreq` | Lowest frequency shown in Hz, 10-500 (default 10) |
-| `CavaHighFreq` | Highest frequency shown in Hz, 2000-24000 (default 18000) |
-| `CavaAxes` | `true` draws a frequency axis under the bars and a level axis on the left (default `false`). The level axis is relative to the loudest bar, not dB: cava reports a normalised height. |
+| `CavaAxes` | `true` draws a frequency axis under the bars and a level axis on the left (default `false`). The level axis is relative to the loudest bar, not dB: cava reports a normalised height. Axes force mono bars that rise from the bottom. |
+| `CavaColors` | `"Auto"` (default) uses the colors in your cava config if it sets any, else the theme; `"Theme"` or `"Cava"` pins one of them |
+| Other `Cava...` keys | Overrides for your cava config. See [Visualizer](#visualizer) |
+| `ConfigVersion` | Written by ferrosonic; keep it at `1`. Without it, `CavaBands = 0`, `CavaLowFreq = 10` and `CavaHighFreq = 18000` count as old defaults, not as overrides |
 | `AutoContinue` | Fetch fresh random songs and keep playing when the queue ends |
 | `RepeatMode` | Queue repeat: `"Off"`, `"One"`, or `"All"` |
 | `CoverArt` | Show cover art in the now-playing section (kitty / iTerm2 / sixel terminals) |
@@ -171,6 +170,31 @@ ReplayGainPreamp = 0
 | `QueueFilterEnabled` | Master switch for `QueueFilter` (Settings, Queue Filter), default `true`; the rules stay in the file when off |
 | `ReplayGain` | Loudness normalisation from the file's ReplayGain tags: `"Off"` (default, bit-perfect), `"Track"` or `"Album"`. Changes apply at once. Clipping stays prevented. |
 | `ReplayGainPreamp` | Extra gain in dB on top of ReplayGain (-15 to 15, default 0) |
+
+### Visualizer
+
+The visualizer uses your own cava config (`~/.config/cava/config`, or under `$XDG_CONFIG_HOME`), so your framerate, input, smoothing, equalizer and cava theme apply. ferrosonic never writes to that file. It re-reads the file each time cava starts, for example when you toggle the visualizer.
+
+An option you change in Settings overrides the same cava option and is saved in `config.toml`. The others keep following your cava config, or the default below if that does not set them. Delete a key, or step past either end of its range in Settings, to drop the override.
+
+| Key | Values | Default |
+|---|---|---|
+| `CavaBands` | `0` fills the width, or 8-256 | `0` |
+| `CavaLowFreq` | 10-500 Hz | `10` |
+| `CavaHighFreq` | 2000-24000 Hz, at most half the input sample rate | `18000` |
+| `CavaBarWidth` | `0` sizes bars to the width, or 1-8 columns | `0` |
+| `CavaBarSpacing` | 0-4 columns | `0` |
+| `CavaOrientation` | `"Bottom"`, `"Top"`, `"Left"`, `"Right"`, `"Horizontal"`, `"Vertical"` (the last two split from the centre) | `"Horizontal"` |
+| `CavaStereo` | `true` / `false` | `false` |
+| `CavaReverse` | `true` / `false` | `false` |
+| `CavaFramerate` | 15-144 | `60` |
+| `CavaAutosens` | `true` / `false` | `true` |
+| `CavaSensitivity` | 10-500 percent | `100` |
+| `CavaNoiseReduction` | 0 (fast) to 100 (smooth) | `11` |
+| `CavaMonstercat` | `true` / `false` | `false` |
+| `CavaWaves` | `true` / `false` | `false` |
+
+ferrosonic always sets cava's output method and turns off its `xaxis`. If cava refuses your config, a notification shows the reason and cava runs without it until you change the file or switch the visualizer on again.
 
 ### Queue filter
 
@@ -331,8 +355,9 @@ F-keys still switch pages from the Server page; any unsaved edits are discarded 
 | `Up` / `Down` | Move between settings |
 | `Left` | Previous option |
 | `Right` / `Enter` | Next option |
+| `Enter` / `Left` on a heading | Open or close / close the section |
 
-Settings include theme selection, cava visualizer toggle + size, visualiser band count, frequency range and axes, cover art toggle + size, repeat mode, auto-continue, scrobbling, ReplayGain mode and preamp, the queue filter switch, desktop notifications, and the daemon-mode preference. Changes are saved automatically. The daemon-mode toggle takes effect on the next launch.
+The settings sit in collapsible sections; Visualizer starts closed. They include theme selection, the cava visualizer and its [options](#visualizer), cover art toggle + size, repeat mode, auto-continue, scrobbling, ReplayGain mode and preamp, the queue filter switch, desktop notifications, and the daemon-mode preference. Changes are saved automatically. The daemon-mode toggle takes effect on the next launch.
 
 ### Page Up, Page Down, Home, End
 

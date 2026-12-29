@@ -4,17 +4,37 @@ mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::cava_pipe::generate_cava_config;
 use ferrosonic::app::App;
-use ferrosonic::cava_view::{band_layout, CavaView};
+use ferrosonic::cava_user::CavaUserConfig;
+use ferrosonic::cava_view::{CavaColors, CavaOption, CavaView};
 use ferrosonic::config::Config;
+use ferrosonic::ui::theme::ThemeData;
 use serial_test::serial;
 
-fn cfg_for(g: &[String; 8], h: &[String; 8], view: CavaView, plot_w: u16) -> String {
-    generate_cava_config(g, h, view, band_layout(plot_w, view.bands))
+fn themed(g: &str, h: &str) -> ThemeData {
+    ThemeData {
+        cava_gradient: std::array::from_fn(|i| format!("{g}{i:02x}")),
+        cava_horizontal_gradient: std::array::from_fn(|i| format!("{h}{i:02x}")),
+        ..ThemeData::default_theme()
+    }
 }
 
-fn plain_cfg(view: CavaView, plot_w: u16) -> String {
-    let z: [String; 8] = std::array::from_fn(|_| "#000000".into());
-    cfg_for(&z, &z, view, plot_w)
+/// The value cava ends up with for each `section:key`: it keeps the last one.
+fn effective(view: CavaView, user: &str, plot_w: u16) -> CavaUserConfig {
+    let user = CavaUserConfig::parse(user);
+    let plan = view.resolve(&user);
+    CavaUserConfig::parse(&generate_cava_config(
+        &themed("#aabb", "#1122"),
+        &view,
+        &user,
+        &plan,
+        plan.layout(plot_w, 20),
+    ))
+}
+
+fn assert_keys(cfg: &CavaUserConfig, want: &[(&str, &str)]) {
+    for (key, value) in want {
+        assert_eq!(cfg.get(key), Some(*value), "{key}\n{}", cfg.text());
+    }
 }
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -24,85 +44,144 @@ fn key(code: KeyCode) -> KeyEvent {
 }
 
 #[test]
-fn generate_cava_config_contains_all_eight_gradients() {
-    let g: [String; 8] = std::array::from_fn(|i| format!("#aabb{:02x}", i));
-    let h: [String; 8] = std::array::from_fn(|i| format!("#1122{:02x}", i));
-    let cfg = cfg_for(&g, &h, CavaView::default(), 80);
-    for color in &g {
-        assert!(
-            cfg.contains(color),
-            "vertical gradient missing color: {}",
-            color
-        );
-    }
-    for color in &h {
-        assert!(
-            cfg.contains(color),
-            "horizontal gradient missing color: {}",
-            color
-        );
-    }
-}
-
-#[test]
-fn generate_cava_config_includes_required_sections() {
-    let zeros: [String; 8] = std::array::from_fn(|_| "#000000".into());
-    let cfg = cfg_for(&zeros, &zeros, CavaView::default(), 80);
-    assert!(cfg.contains("[general]"), "missing [general]:\n{}", cfg);
-    assert!(cfg.contains("[input]"), "missing [input]:\n{}", cfg);
-    assert!(cfg.contains("[output]"), "missing [output]:\n{}", cfg);
-    assert!(cfg.contains("[color]"), "missing [color]:\n{}", cfg);
-}
-
-#[test]
-fn default_view_keeps_the_original_config_values() {
-    let cfg = plain_cfg(CavaView::default(), 80);
-    for line in [
-        "bars = 0",
-        "bar_width = 1",
-        "bar_spacing = 0",
-        "lower_cutoff_freq = 10",
-        "higher_cutoff_freq = 18000",
-    ] {
-        assert!(cfg.lines().any(|l| l == line), "missing {line}:\n{cfg}");
-    }
-}
-
-#[test]
-fn fixed_band_count_sets_bars_and_widens_bars_to_fill_the_width() {
-    let view = CavaView {
-        bands: 32,
-        ..CavaView::default()
-    };
-    let cfg = plain_cfg(view, 80);
-    assert!(cfg.lines().any(|l| l == "bars = 32"), "{cfg}");
-    assert!(cfg.lines().any(|l| l == "bar_width = 2"), "{cfg}");
-}
-
-#[test]
-fn band_count_above_the_width_is_capped_to_one_band_per_column() {
-    let view = CavaView {
-        bands: 256,
-        ..CavaView::default()
-    };
-    let cfg = plain_cfg(view, 60);
-    assert!(cfg.lines().any(|l| l == "bars = 60"), "{cfg}");
-    assert!(cfg.lines().any(|l| l == "bar_width = 1"), "{cfg}");
-}
-
-#[test]
-fn frequency_range_reaches_the_cutoff_keys() {
-    let view = CavaView {
-        low_hz: 50,
-        high_hz: 12000,
-        ..CavaView::default()
-    };
-    let cfg = plain_cfg(view, 80);
-    assert!(cfg.lines().any(|l| l == "lower_cutoff_freq = 50"), "{cfg}");
-    assert!(
-        cfg.lines().any(|l| l == "higher_cutoff_freq = 12000"),
-        "{cfg}"
+fn without_a_cava_config_the_ferrosonic_defaults_apply() {
+    let cfg = effective(CavaView::default(), "", 80);
+    assert_keys(
+        &cfg,
+        &[
+            ("general:bars", "0"),
+            ("general:bar_width", "1"),
+            ("general:bar_spacing", "0"),
+            ("general:lower_cutoff_freq", "10"),
+            ("general:higher_cutoff_freq", "18000"),
+            ("general:framerate", "60"),
+            ("input:sample_rate", "96000"),
+            ("output:method", "noncurses"),
+            ("output:orientation", "horizontal"),
+            ("output:channels", "mono"),
+            ("smoothing:noise_reduction", "11"),
+            ("color:gradient_color_1", "#aabb00"),
+            ("color:gradient_color_8", "#aabb07"),
+            ("color:horizontal_gradient_color_8", "#112207"),
+        ],
     );
+}
+
+const USER: &str = "[general]\nframerate = 30\nbar_width = 3\nbar_spacing = 1\nhigher_cutoff_freq = 9000\n\
+[input]\nmethod = fifo\nsource = /tmp/x\n[output]\nmethod = raw\nchannels = stereo\norientation = top\n\
+[color]\ntheme = 'mine'\n[smoothing]\nmonstercat = 1.5\n[eq]\n1 = 2\n";
+
+#[test]
+fn the_users_cava_config_wins_over_the_defaults() {
+    let cfg = effective(CavaView::default(), USER, 81);
+    assert_keys(
+        &cfg,
+        &[
+            ("general:framerate", "30"),
+            ("general:bar_width", "3"),
+            ("general:bar_spacing", "1"),
+            ("general:higher_cutoff_freq", "9000"),
+            ("input:source", "/tmp/x"),
+            ("output:method", "noncurses"),
+            ("output:channels", "stereo"),
+            ("output:orientation", "top"),
+            ("color:theme", "mine"),
+            ("smoothing:monstercat", "1.5"),
+            ("eq:1", "2"),
+        ],
+    );
+    assert_eq!(cfg.get("color:gradient"), None, "cava's colors stay");
+    assert_eq!(
+        cfg.get("input:sample_rate"),
+        None,
+        "their input, their rate"
+    );
+}
+
+#[test]
+fn an_override_changes_only_its_own_option() {
+    let view = CavaView {
+        framerate: Some(120),
+        colors: CavaColors::Theme,
+        ..CavaView::default()
+    };
+    let cfg = effective(view, USER, 81);
+    assert_keys(
+        &cfg,
+        &[
+            ("general:framerate", "120"),
+            ("general:higher_cutoff_freq", "9000"),
+            ("output:channels", "stereo"),
+            ("smoothing:monstercat", "1.5"),
+            ("color:theme", "none"),
+            ("color:gradient_color_1", "#aabb00"),
+        ],
+    );
+}
+
+#[test]
+fn values_cava_would_refuse_are_corrected() {
+    let view = CavaView {
+        high_hz: Some(24000),
+        ..CavaView::default()
+    };
+    let user = "[general]\nlower_cutoff_freq = 30000\n[input]\nmethod = fifo\n[output]\nsplit_stereo = 1\nchannels = mono\n";
+    assert_keys(
+        &effective(view, user, 80),
+        &[
+            ("general:higher_cutoff_freq", "22050"),
+            ("general:lower_cutoff_freq", "10"),
+            ("output:split_stereo", "0"),
+        ],
+    );
+}
+
+#[test]
+fn axes_force_mono_bars_from_the_bottom() {
+    let view = CavaView {
+        axes: true,
+        stereo: Some(true),
+        ..CavaView::default()
+    };
+    assert_keys(
+        &effective(view, USER, 80),
+        &[
+            ("output:orientation", "bottom"),
+            ("output:channels", "mono"),
+            ("output:reverse", "0"),
+        ],
+    );
+}
+
+#[test]
+fn bars_always_fit_the_pane() {
+    for user in [
+        "",
+        USER,
+        "[general]\nbars = 300\nbar_width = 5\nbar_spacing = 9\n",
+    ] {
+        let user = CavaUserConfig::parse(user);
+        for opt in 0..=5 {
+            for stereo in [false, true] {
+                for bands in [None, Some(0), Some(8), Some(256)] {
+                    let mut view = CavaView {
+                        bands,
+                        stereo: Some(stereo),
+                        ..CavaView::default()
+                    };
+                    view.set(CavaOption::Orientation, Some(opt));
+                    let plan = view.resolve(&user);
+                    for (w, h) in [(1, 1), (7, 4), (80, 20), (1300, 60)] {
+                        let l = plan.layout(w, h);
+                        let len = if matches!(opt, 2 | 3 | 5) { h } else { w };
+                        let used = l.bands * l.bar_width + (l.bands - 1) * l.bar_spacing;
+                        assert!(l.bands >= 1 && used <= len, "{l:?} in {w}x{h}");
+                        assert!(!stereo || l.bands == 1 || l.bands % 2 == 0, "{l:?}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn cava_available() -> bool {
@@ -138,9 +217,8 @@ async fn start_cava_with_real_binary_then_stop() {
     let mut config = Config::new();
     config.daemon = false;
     let mut app = App::new(config);
-    let g: [String; 8] = std::array::from_fn(|_| "#ff00ff".into());
-    let h: [String; 8] = std::array::from_fn(|_| "#00ff00".into());
-    app.start_cava(&g, &h, 40, CavaView::default());
+    let settings = app.client_state.read().await.settings_state.clone();
+    app.start_cava(&settings);
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     app.stop_cava();
 }

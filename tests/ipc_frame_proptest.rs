@@ -14,14 +14,19 @@ fn arb_enqueue_mode() -> impl Strategy<Value = EnqueueMode> {
 }
 
 fn arb_cava_view() -> impl Strategy<Value = CavaView> {
-    (any::<u16>(), any::<u32>(), any::<u32>(), any::<bool>()).prop_map(
-        |(bands, low_hz, high_hz, axes)| CavaView {
+    (
+        any::<Option<u16>>(),
+        any::<Option<u32>>(),
+        any::<Option<bool>>(),
+        any::<bool>(),
+    )
+        .prop_map(|(bands, low_hz, stereo, axes)| CavaView {
             bands,
             low_hz,
-            high_hz,
+            stereo,
             axes,
-        },
-    )
+            ..CavaView::default()
+        })
 }
 
 fn arb_request() -> impl Strategy<Value = DaemonRequest> {

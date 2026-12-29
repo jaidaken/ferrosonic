@@ -101,7 +101,10 @@ async fn loop_handles_multiple_navigation_events() -> R {
 
     let cs = fx.app.client_state.read().await;
     assert_eq!(cs.page, Page::Settings);
-    assert!(cs.settings_state.selected_field >= 2);
+    assert_ne!(
+        cs.settings_state.selected,
+        ferrosonic::app::settings_rows::SettingsField::Theme.into()
+    );
     Ok(())
 }
 

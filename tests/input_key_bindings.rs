@@ -2,6 +2,7 @@
 
 mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ferrosonic::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
 use ferrosonic::app::App;
 use ferrosonic::config::{Config, KeyValue};
 use ferrosonic::ipc::protocol::DaemonRequest;
@@ -189,23 +190,23 @@ async fn settings_page_keys_jump_to_the_first_and_last_row(
     press(&mut app, KeyCode::F(6)).await?;
     press(&mut app, KeyCode::End).await?;
     assert_eq!(
-        app.client_state.read().await.settings_state.selected_field,
-        16
+        app.client_state.read().await.settings_state.selected,
+        SettingsField::Notifications.into()
     );
     press(&mut app, KeyCode::PageUp).await?;
     assert_eq!(
-        app.client_state.read().await.settings_state.selected_field,
-        6
+        app.client_state.read().await.settings_state.selected,
+        SettingsField::CoverArtSize.into()
     );
     press(&mut app, KeyCode::PageDown).await?;
     assert_eq!(
-        app.client_state.read().await.settings_state.selected_field,
-        16
+        app.client_state.read().await.settings_state.selected,
+        SettingsField::Notifications.into()
     );
     press(&mut app, KeyCode::Home).await?;
     assert_eq!(
-        app.client_state.read().await.settings_state.selected_field,
-        0
+        app.client_state.read().await.settings_state.selected,
+        SettingsRow::Section(SettingsSection::Display)
     );
     Ok(())
 }

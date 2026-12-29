@@ -88,8 +88,11 @@ async fn settings_left_arrow_adjusts_setting_down() {
     let mut fx = build_app().await;
     fx.app.handle_key(key(KeyCode::F(6))).await.unwrap();
     let initial_size = fx.app.client_state.read().await.settings_state.cava_size;
-    fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
-    fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
+    {
+        let mut cs = fx.app.client_state.write().await;
+        cs.cava_available = true;
+        cs.settings_state.selected = ferrosonic::app::settings_rows::SettingsField::CavaSize.into();
+    }
     fx.app.handle_key(key(KeyCode::Left)).await.unwrap();
     let after = fx.app.client_state.read().await.settings_state.cava_size;
     assert!(

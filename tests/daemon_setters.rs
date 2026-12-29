@@ -130,25 +130,26 @@ async fn set_cava_size_clamps_to_range() -> R {
 async fn set_cava_view_persists_and_clamps() -> R {
     let td = TestDaemon::new().await;
     let view = CavaView {
-        bands: 64,
-        low_hz: 50,
-        high_hz: 12000,
+        bands: Some(64),
+        low_hz: Some(50),
+        high_hz: Some(12000),
         axes: true,
+        ..CavaView::default()
     };
     td.core.set_cava_view(view).await?;
     assert_eq!(td.state.read().await.config.cava_view(), view);
     td.core
         .set_cava_view(CavaView {
-            bands: 3,
-            low_hz: 1,
-            high_hz: 999_999,
-            axes: false,
+            bands: Some(3),
+            low_hz: None,
+            high_hz: Some(999_999),
+            ..CavaView::default()
         })
         .await?;
-    let c = td.state.read().await.config.clone();
+    let v = td.state.read().await.config.cava_overrides;
     assert_eq!(
-        (c.cava_bands, c.cava_low_freq, c.cava_high_freq, c.cava_axes),
-        (8, 10, 24000, false)
+        (v.bands, v.low_hz, v.high_hz, v.axes),
+        (Some(8), None, Some(24000), false)
     );
     Ok(())
 }

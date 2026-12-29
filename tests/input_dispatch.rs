@@ -99,13 +99,13 @@ async fn arrow_keys_navigate_settings_fields() {
     app.handle_key(key_with_kind(KeyCode::F(6))).await.unwrap();
     assert_eq!(app.client_state.read().await.page, Page::Settings);
 
-    let initial = app.client_state.read().await.settings_state.selected_field;
+    let initial = app.client_state.read().await.settings_state.selected;
     app.handle_key(key_with_kind(KeyCode::Down)).await.unwrap();
-    let after_down = app.client_state.read().await.settings_state.selected_field;
-    assert_eq!(after_down, initial + 1, "Down should advance field index");
+    let after_down = app.client_state.read().await.settings_state.selected;
+    assert_ne!(after_down, initial, "Down should move to the next row");
 
     app.handle_key(key_with_kind(KeyCode::Up)).await.unwrap();
-    let after_up = app.client_state.read().await.settings_state.selected_field;
+    let after_up = app.client_state.read().await.settings_state.selected;
     assert_eq!(after_up, initial, "Up should reverse to initial field");
 }
 

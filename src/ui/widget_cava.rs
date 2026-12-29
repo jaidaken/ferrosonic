@@ -8,12 +8,12 @@ use ratatui::{
 };
 
 use crate::app::state::{CavaColor, CavaRow};
-use crate::cava_view::{band_layout, freq_ticks, level_ticks, CavaView, LEVEL_GUTTER};
+use crate::cava_view::{freq_ticks, level_ticks, CavaOption, CavaPlan, LEVEL_GUTTER};
 
 /// Widget painting the parsed cava frame into the buffer.
 pub struct CavaWidget<'a> {
     screen: &'a [CavaRow],
-    view: Option<(CavaView, Color)>,
+    view: Option<(CavaPlan, Color)>,
 }
 
 impl<'a> CavaWidget<'a> {
@@ -25,7 +25,7 @@ impl<'a> CavaWidget<'a> {
 
     /// Centre the bars as cava laid them out and, when `view.axes` is set, draw the axes in `axis`.
     #[must_use]
-    pub const fn with_view(mut self, view: CavaView, axis: Color) -> Self {
+    pub const fn with_view(mut self, view: CavaPlan, axis: Color) -> Self {
         self.view = Some((view, axis));
         self
     }
@@ -49,10 +49,10 @@ impl Widget for CavaWidget<'_> {
         let axes = view.is_some_and(|v| v.axes);
         let gutter = if axes { LEVEL_GUTTER } else { 0 };
         let plot_w = area.width.saturating_sub(gutter);
-        let pad = view.map_or(0, |v| {
-            plot_w.saturating_sub(band_layout(plot_w, v.bands).cols) / 2
-        });
         let bar_rows = area.height.saturating_sub(u16::from(axes));
+        let pad = view.map_or(0, |v| {
+            plot_w.saturating_sub(v.layout(plot_w, bar_rows).cols) / 2
+        });
         let x0 = area.x + gutter + pad;
 
         for (row_idx, cava_row) in self.screen.iter().enumerate() {
@@ -88,9 +88,13 @@ impl Widget for CavaWidget<'_> {
                     area.x + (LEVEL_GUTTER - 1).saturating_sub(crate::num::u16_sat(label.len()));
                 buf.set_string(x, area.y + row, label, style);
             }
-            let layout = band_layout(plot_w, view.bands);
+            let layout = view.layout(plot_w, bar_rows);
             let y = area.y + area.height - 1;
-            for (start, label) in freq_ticks(layout, view.low_hz, view.high_hz) {
+            for (start, label) in freq_ticks(
+                layout,
+                view.get(CavaOption::LowFreq),
+                view.get(CavaOption::HighFreq),
+            ) {
                 let x = x0 + start;
                 if x + crate::num::u16_sat(label.len()) <= area.x + area.width {
                     buf.set_string(x, y, label, style);

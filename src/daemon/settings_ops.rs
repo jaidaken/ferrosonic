@@ -284,7 +284,7 @@ impl DaemonCore {
         Ok(())
     }
 
-    /// Persist the visualiser bands, frequency range and axes, clamped to the supported ranges.
+    /// Persist the visualiser overrides, clamped to the supported ranges.
     ///
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
@@ -295,10 +295,7 @@ impl DaemonCore {
         let view = view.clamped();
         {
             let mut state = self.state.write().await;
-            state.config.cava_bands = view.bands;
-            state.config.cava_low_freq = view.low_hz;
-            state.config.cava_high_freq = view.high_hz;
-            state.config.cava_axes = view.axes;
+            state.config.cava_overrides = view;
             state.config.save_default().map_err(Error::Config)?;
         }
         self.emit_config_changed().await;

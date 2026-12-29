@@ -28,6 +28,19 @@ pub const KNOWN_CONFIG_KEYS: &[&str] = &[
     "CavaLowFreq",
     "CavaHighFreq",
     "CavaAxes",
+    "CavaColors",
+    "CavaBarWidth",
+    "CavaBarSpacing",
+    "CavaOrientation",
+    "CavaStereo",
+    "CavaReverse",
+    "CavaFramerate",
+    "CavaAutosens",
+    "CavaSensitivity",
+    "CavaNoiseReduction",
+    "CavaMonstercat",
+    "CavaWaves",
+    "ConfigVersion",
     "Daemon",
     "AutoContinue",
     "RepeatMode",
@@ -45,6 +58,9 @@ pub const KNOWN_CONFIG_KEYS: &[&str] = &[
     "QueueFilter",
     "keys",
 ];
+
+/// Current `ConfigVersion`, written on every save.
+pub const CONFIG_VERSION: u32 = 1;
 
 /// A command run to obtain the password: a shell string or an argv array.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -124,21 +140,13 @@ pub struct Config {
     #[serde(rename = "CavaSize", default = "Config::default_cava_size")]
     pub cava_size: u8,
 
-    /// Visualiser band count; 0 fills the width, otherwise 8..=256.
-    #[serde(rename = "CavaBands", default)]
-    pub cava_bands: u16,
+    /// Visualiser settings changed in ferrosonic; an absent key follows the user's cava config.
+    #[serde(flatten)]
+    pub cava_overrides: crate::cava_view::CavaView,
 
-    /// Lowest visualiser frequency in Hz (10..=500).
-    #[serde(rename = "CavaLowFreq", default = "Config::default_cava_low_freq")]
-    pub cava_low_freq: u32,
-
-    /// Highest visualiser frequency in Hz (2000..=24000).
-    #[serde(rename = "CavaHighFreq", default = "Config::default_cava_high_freq")]
-    pub cava_high_freq: u32,
-
-    /// Draw a frequency axis under the visualiser and a level axis beside it.
-    #[serde(rename = "CavaAxes", default)]
-    pub cava_axes: bool,
+    /// Layout of this file; 0 (absent) predates cava overrides. See [`CONFIG_VERSION`].
+    #[serde(rename = "ConfigVersion", default)]
+    pub config_version: u32,
 
     /// `false` forces standalone mode on next launch.
     #[serde(rename = "Daemon", default = "Config::default_daemon")]
@@ -244,14 +252,10 @@ struct ConfigOnDisk<'a> {
     cava: bool,
     #[serde(rename = "CavaSize")]
     cava_size: u8,
-    #[serde(rename = "CavaBands")]
-    cava_bands: u16,
-    #[serde(rename = "CavaLowFreq")]
-    cava_low_freq: u32,
-    #[serde(rename = "CavaHighFreq")]
-    cava_high_freq: u32,
-    #[serde(rename = "CavaAxes")]
-    cava_axes: bool,
+    #[serde(flatten)]
+    cava_overrides: crate::cava_view::CavaView,
+    #[serde(rename = "ConfigVersion")]
+    config_version: u32,
     #[serde(rename = "Daemon")]
     daemon: bool,
     #[serde(rename = "AutoContinue")]
@@ -320,10 +324,9 @@ impl Config {
             theme: &self.theme,
             cava: self.cava,
             cava_size: self.cava_size,
-            cava_bands: self.cava_bands,
-            cava_low_freq: self.cava_low_freq,
-            cava_high_freq: self.cava_high_freq,
-            cava_axes: self.cava_axes,
+            cava_overrides: self.cava_overrides,
+            // A file from a newer ferrosonic keeps its version.
+            config_version: self.config_version.max(CONFIG_VERSION),
             daemon: self.daemon,
             auto_continue: self.auto_continue,
             repeat_mode: self.repeat_mode,
@@ -539,10 +542,8 @@ impl Default for Config {
             theme: String::new(),
             cava: false,
             cava_size: Self::default_cava_size(),
-            cava_bands: 0,
-            cava_low_freq: Self::default_cava_low_freq(),
-            cava_high_freq: Self::default_cava_high_freq(),
-            cava_axes: false,
+            cava_overrides: crate::cava_view::CavaView::default(),
+            config_version: CONFIG_VERSION,
             daemon: Self::default_daemon(),
             auto_continue: false,
             repeat_mode: RepeatMode::Off,
@@ -584,24 +585,25 @@ impl Config {
         40
     }
 
-    const fn default_cava_low_freq() -> u32 {
-        10
-    }
-
-    const fn default_cava_high_freq() -> u32 {
-        18000
-    }
-
-    /// The visualiser band, range and axes settings, clamped to supported values.
+    /// The visualiser settings, clamped to supported values.
     #[must_use]
     pub fn cava_view(&self) -> crate::cava_view::CavaView {
-        crate::cava_view::CavaView {
-            bands: self.cava_bands,
-            low_hz: self.cava_low_freq,
-            high_hz: self.cava_high_freq,
-            axes: self.cava_axes,
+        self.cava_overrides.clamped()
+    }
+
+    /// Version 0 files always held the band and frequency defaults, changed or
+    /// not, so those exact values are not overrides.
+    fn migrate(&mut self) {
+        use crate::cava_view::CavaOption;
+        if self.config_version >= CONFIG_VERSION {
+            return;
         }
-        .clamped()
+        for opt in [CavaOption::Bands, CavaOption::LowFreq, CavaOption::HighFreq] {
+            if self.cava_overrides.get(opt) == Some(opt.default_value()) {
+                self.cava_overrides.set(opt, None);
+            }
+        }
+        self.config_version = CONFIG_VERSION;
     }
 
     const fn default_daemon() -> bool {
@@ -676,6 +678,7 @@ impl Config {
 
         let contents = std::fs::read_to_string(path)?;
         let mut config: Self = toml::from_str(&contents)?;
+        config.migrate();
         config.resolve_password();
         for line in &config.queue_filter {
             if let Err(why) = crate::queue_filter::Rule::parse(line) {
@@ -1061,6 +1064,7 @@ pub fn write_password_file_atomic(path: &str, password: &Secret) -> std::io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cava_view::CavaView;
     use std::io::Write;
     use tempfile::NamedTempFile;
 
@@ -1294,7 +1298,7 @@ Password = "testpass"
         let v = c.cava_view();
         assert_eq!(
             (v.bands, v.low_hz, v.high_hz, v.axes),
-            (64, 50, 12000, true)
+            (Some(64), Some(50), Some(12000), true)
         );
 
         let out = NamedTempFile::new()?;
@@ -1303,28 +1307,63 @@ Password = "testpass"
         assert_eq!(back.cava_view(), v);
 
         let wild = Config {
-            cava_bands: 3,
-            cava_low_freq: 0,
-            cava_high_freq: 1,
+            cava_overrides: CavaView {
+                bands: Some(3),
+                low_hz: Some(0),
+                high_hz: Some(1),
+                ..CavaView::default()
+            },
             ..Default::default()
         };
         let v = wild.cava_view();
-        assert_eq!((v.bands, v.low_hz, v.high_hz), (8, 10, 2000));
+        assert_eq!(
+            (v.bands, v.low_hz, v.high_hz),
+            (Some(8), Some(10), Some(2000))
+        );
         Ok(())
     }
 
     #[test]
-    fn cava_view_defaults_keep_the_current_look() -> Result<(), Box<dyn std::error::Error>> {
-        let c = Config::default();
+    fn defaults_saved_by_older_versions_are_not_overrides() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut old = NamedTempFile::new()?;
+        old.write_all(b"CavaBands = 0\nCavaLowFreq = 10\nCavaHighFreq = 12000\n")?;
+        let c = Config::load_from_file(old.path())?;
         let v = c.cava_view();
+        assert_eq!((v.bands, v.low_hz, v.high_hz), (None, None, Some(12000)));
+
+        let new = NamedTempFile::new()?;
+        c.save_to_file(new.path())?;
+        let written = std::fs::read_to_string(new.path())?;
+        assert!(!written.contains("CavaBands"), "{written}");
+        assert!(written.contains("ConfigVersion = 1"), "{written}");
+
+        let newer = Config {
+            config_version: 9,
+            ..Default::default()
+        };
+        newer.save_to_file(new.path())?;
+        assert_eq!(Config::load_from_file(new.path())?.config_version, 9);
+        Ok(())
+    }
+
+    #[test]
+    fn an_override_equal_to_the_default_survives_a_save() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let c = Config {
+            cava_overrides: CavaView {
+                high_hz: Some(18000),
+                stereo: Some(false),
+                ..CavaView::default()
+            },
+            ..Default::default()
+        };
+        let f = NamedTempFile::new()?;
+        c.save_to_file(f.path())?;
         assert_eq!(
-            (v.bands, v.low_hz, v.high_hz, v.axes),
-            (0, 10, 18000, false)
+            Config::load_from_file(f.path())?.cava_view(),
+            c.cava_overrides
         );
-        let mut file = NamedTempFile::new()?;
-        file.write_all(b"BaseURL = \"x\"\n")?;
-        let c = Config::load_from_file(file.path())?;
-        assert_eq!(c.cava_view(), v, "absent keys fall back to the defaults");
         Ok(())
     }
 

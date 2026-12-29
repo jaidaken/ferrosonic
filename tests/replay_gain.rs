@@ -9,6 +9,7 @@ use std::time::Duration;
 use common::{render::empty_cover_art_state, RecordingClient, TestDaemon};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::event_pump::run_event_pump;
+use ferrosonic::app::settings_rows::SettingsField;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state};
 use ferrosonic::app::App;
 use ferrosonic::config::{Config, ReplayGainMode};
@@ -21,8 +22,8 @@ use tokio::sync::broadcast;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const MODE_ROW: usize = 12;
-const PREAMP_ROW: usize = 13;
+const MODE_ROW: SettingsField = SettingsField::ReplayGain;
+const PREAMP_ROW: SettingsField = SettingsField::ReplayGainPreamp;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);
@@ -32,13 +33,13 @@ fn key(code: KeyCode) -> KeyEvent {
 
 async fn app_on(
     client: Arc<dyn DaemonClient>,
-    row: usize,
+    row: SettingsField,
 ) -> Result<App, ferrosonic::error::Error> {
     let mut config = Config::new();
     config.daemon = false;
     let mut app = App::with_remote_client(client, config);
     app.handle_key(key(KeyCode::F(6))).await?;
-    app.client_state.write().await.settings_state.selected_field = row;
+    app.client_state.write().await.settings_state.selected = row.into();
     Ok(app)
 }
 
@@ -136,7 +137,7 @@ async fn settings_rows_reach_mpv_and_the_saved_config() -> TestResult {
         td.fake_mpv.commands().await
     );
 
-    app.client_state.write().await.settings_state.selected_field = PREAMP_ROW;
+    app.client_state.write().await.settings_state.selected = PREAMP_ROW.into();
     app.handle_key(key(KeyCode::Right)).await?;
     app.handle_key(key(KeyCode::Right)).await?;
     assert!(

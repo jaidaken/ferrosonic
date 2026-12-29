@@ -2,6 +2,7 @@
 
 mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ferrosonic::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
 use serial_test::serial;
@@ -30,6 +31,10 @@ async fn build_app() -> AppFixture {
     }
 }
 
+async fn select(fx: &AppFixture, field: SettingsField) {
+    fx.app.client_state.write().await.settings_state.selected = field.into();
+}
+
 #[tokio::test]
 #[serial]
 async fn down_advances_through_all_fields_then_caps() {
@@ -39,8 +44,9 @@ async fn down_advances_through_all_fields_then_caps() {
     }
     let cs = fx.app.client_state.read().await;
     assert_eq!(
-        cs.settings_state.selected_field, 16,
-        "field index should cap at SETTINGS_FIELD_COUNT - 1 = 16"
+        cs.settings_state.selected,
+        SettingsField::Notifications.into(),
+        "Down stops at the last row"
     );
 }
 
@@ -52,7 +58,11 @@ async fn up_reduces_to_zero_then_caps() {
         fx.app.handle_key(key(KeyCode::Up)).await.unwrap();
     }
     let cs = fx.app.client_state.read().await;
-    assert_eq!(cs.settings_state.selected_field, 0, "Up cap at 0");
+    assert_eq!(
+        cs.settings_state.selected,
+        SettingsRow::Section(SettingsSection::Display),
+        "Up stops at the first heading"
+    );
 }
 
 #[tokio::test]
@@ -60,9 +70,7 @@ async fn up_reduces_to_zero_then_caps() {
 async fn enter_on_repeat_mode_field_cycles_repeat() {
     use ferrosonic::config::RepeatMode;
     let mut fx = build_app().await;
-    for _ in 0..9 {
-        fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
-    }
+    select(&fx, SettingsField::Repeat).await;
     let before = fx.app.client_state.read().await.settings_state.repeat_mode;
     fx.app.handle_key(key(KeyCode::Enter)).await.unwrap();
     let after = fx.app.client_state.read().await.settings_state.repeat_mode;
@@ -75,8 +83,7 @@ async fn enter_on_repeat_mode_field_cycles_repeat() {
 #[serial]
 async fn left_arrow_on_cava_size_decrements() {
     let mut fx = build_app().await;
-    fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
-    fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
+    select(&fx, SettingsField::CavaSize).await;
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.cava_size = 40;
@@ -95,9 +102,7 @@ async fn left_arrow_on_cava_size_decrements() {
 #[serial]
 async fn right_arrow_on_cover_art_size_increments_step_two() {
     let mut fx = build_app().await;
-    for _ in 0..8 {
-        fx.app.handle_key(key(KeyCode::Down)).await.unwrap();
-    }
+    select(&fx, SettingsField::CoverArtSize).await;
     let before = fx
         .app
         .client_state

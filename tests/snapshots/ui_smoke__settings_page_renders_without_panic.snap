@@ -4,20 +4,16 @@ expression: frame
 ---
  F1 Library  │  F2 Queue  │  F3 Quick Play  │  F4             ⏮︎   ⏵︎   ⏸︎   ⏹︎   ⏭︎ 
 ┌ Settings ────────────────────────────────────────────────────────────────────┐
-│Display                                                                       │
+│▾ Display                                                                     │
 │▶ Theme             Default  ◀ ▶                                              │
 │                                                                              │
-│Now Playing                                                                   │
-│  Cava Visualizer   Off (cava not found)                                      │
-│  Cava Size         N/A                                                       │
-│  Cava Bands        N/A                                                       │
-│  Cava Low Freq     N/A                                                       │
-│  Cava High Freq    N/A                                                       │
-│  Cava Axes         N/A                                                       │
+│▸ Visualizer  Off (cava not found)                                            │
+│                                                                              │
+│▾ Now Playing                                                                 │
 │  Cover Art         Off                                                       │
 │  Cover Art Size    16 rows                                                   │
 │                                                                              │
-│Playback                                                                      │
+│▾ Playback                                                                    │
 │  Repeat            Off                                                       │
 │  Auto-continue     Off                                                       │
 │  Scrobble          On                                                        │
@@ -25,9 +21,13 @@ expression: frame
 │  ReplayGain Preamp +0 dB                                                     │
 │  Queue Filter      On                                                        │
 │                                                                              │
-│System                                                                        │
+│▾ System                                                                      │
 │  Daemon            On                                                        │
 │  Notifications     On                                                        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

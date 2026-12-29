@@ -10,23 +10,12 @@ use ratatui::{
 };
 
 use crate::app::keys::{Action, Keymap};
-use crate::app::state::AppState;
+use crate::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
+use crate::app::state::{AppState, SettingsState};
+use crate::cava_view::CavaOption;
 use crate::ui::theme::ThemeColors;
 
-/// One row of the settings list; `Gap` is a blank spacer line.
-enum Item {
-    Heading(&'static str),
-    Row {
-        label: &'static str,
-        value: String,
-        idx: usize,
-    },
-    Gap,
-}
-
 /// Render the Settings page.
-// Cohesive single match/render; splitting would fragment one logical unit.
-#[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
     let colors = *state.client.settings_state.theme_colors();
 
@@ -44,221 +33,171 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState<'_>) {
 
     let settings = &state.client.settings_state;
     let cava_ok = state.client.cava_available;
-    let sel = settings.selected_field;
 
-    let theme_val = settings.theme_name().to_string();
-    let cava_val = if !cava_ok {
-        "Off (cava not found)".to_string()
-    } else if settings.cava_enabled {
-        "On".into()
-    } else {
-        "Off".into()
-    };
-    let cava_size_val = if cava_ok {
-        format!("{}%", settings.cava_size)
-    } else {
-        "N/A".into()
-    };
-    let view = settings.cava_view;
-    let cava_extra = |text: String| if cava_ok { text } else { "N/A".into() };
-    let bands_val = cava_extra(view.bands_text());
-    let low_val = cava_extra(format!("{} Hz", view.low_hz));
-    let high_val = cava_extra(format!("{} Hz", view.high_hz));
-    let axes_val = cava_extra(if view.axes { "On" } else { "Off" }.to_string());
-    let cover_val = if settings.cover_art { "On" } else { "Off" }.to_string();
-    let cover_size_val = format!("{} rows", settings.cover_art_size);
-    let repeat_val = match settings.repeat_mode {
-        crate::config::RepeatMode::Off => "Off",
-        crate::config::RepeatMode::One => "One",
-        crate::config::RepeatMode::All => "All",
-    }
-    .to_string();
-    let auto_val = if settings.auto_continue { "On" } else { "Off" }.to_string();
-    let scrobble_val = if settings.scrobble { "On" } else { "Off" }.to_string();
-    let replay_gain_val = settings.replay_gain.label().to_string();
-    let replay_gain_preamp_val = format!("{:+} dB", settings.replay_gain_preamp);
-    let daemon_val = if settings.daemon_enabled { "On" } else { "Off" }.to_string();
-    let queue_filter_val = if settings.queue_filter { "On" } else { "Off" }.to_string();
-    let notifications_val = if settings.notifications { "On" } else { "Off" }.to_string();
-
-    let x = inner.x;
-    let w = inner.width;
-
-    // Ordered rows; Gap is a blank spacer. Rendered top-down within the area,
+    // Ordered lines; None is a blank spacer. Rendered top-down within the area,
     // stopping before the help line, so a short area degrades, not blanks.
-    let items = [
-        Item::Heading("Display"),
-        Item::Row {
-            label: "Theme",
-            value: theme_val,
-            idx: 0,
-        },
-        Item::Gap,
-        Item::Heading("Now Playing"),
-        Item::Row {
-            label: "Cava Visualizer",
-            value: cava_val,
-            idx: 1,
-        },
-        Item::Row {
-            label: "Cava Size",
-            value: cava_size_val,
-            idx: 2,
-        },
-        Item::Row {
-            label: "Cava Bands",
-            value: bands_val,
-            idx: 3,
-        },
-        Item::Row {
-            label: "Cava Low Freq",
-            value: low_val,
-            idx: 4,
-        },
-        Item::Row {
-            label: "Cava High Freq",
-            value: high_val,
-            idx: 5,
-        },
-        Item::Row {
-            label: "Cava Axes",
-            value: axes_val,
-            idx: 6,
-        },
-        Item::Row {
-            label: "Cover Art",
-            value: cover_val,
-            idx: 7,
-        },
-        Item::Row {
-            label: "Cover Art Size",
-            value: cover_size_val,
-            idx: 8,
-        },
-        Item::Gap,
-        Item::Heading("Playback"),
-        Item::Row {
-            label: "Repeat",
-            value: repeat_val,
-            idx: 9,
-        },
-        Item::Row {
-            label: "Auto-continue",
-            value: auto_val,
-            idx: 10,
-        },
-        Item::Row {
-            label: "Scrobble",
-            value: scrobble_val,
-            idx: 11,
-        },
-        Item::Row {
-            label: "ReplayGain",
-            value: replay_gain_val,
-            idx: 12,
-        },
-        Item::Row {
-            label: "ReplayGain Preamp",
-            value: replay_gain_preamp_val,
-            idx: 13,
-        },
-        Item::Row {
-            label: "Queue Filter",
-            value: queue_filter_val,
-            idx: 14,
-        },
-        Item::Gap,
-        Item::Heading("System"),
-        Item::Row {
-            label: "Daemon",
-            value: daemon_val,
-            idx: 15,
-        },
-        Item::Row {
-            label: "Notifications",
-            value: notifications_val,
-            idx: 16,
-        },
-    ];
+    let mut lines: Vec<Option<SettingsRow>> = Vec::new();
+    for row in settings.rows() {
+        if matches!(row, SettingsRow::Section(_)) && !lines.is_empty() {
+            lines.push(None);
+        }
+        lines.push(Some(row));
+    }
 
-    {
-        let row_limit = inner.y + inner.height.saturating_sub(1);
-        // Scroll so the selected row stays visible when the panel is too short.
-        let visible = (row_limit - inner.y) as usize;
-        let sel_idx = items
-            .iter()
-            .position(|it| matches!(it, Item::Row { idx, .. } if *idx == sel))
-            .unwrap_or(0);
-        let start = sel_idx.saturating_sub(visible.saturating_sub(1));
-        let buf = frame.buffer_mut();
-        for (y, item) in (inner.y..).zip(items.iter().skip(start)) {
-            if y >= row_limit {
-                break;
+    let row_limit = inner.y + inner.height.saturating_sub(1);
+    // Scroll so the selected row stays visible when the panel is too short.
+    let visible = (row_limit - inner.y) as usize;
+    let sel_line = lines
+        .iter()
+        .position(|l| *l == Some(settings.selected))
+        .unwrap_or(0);
+    let start = sel_line.saturating_sub(visible.saturating_sub(1));
+    let buf = frame.buffer_mut();
+    for (y, line) in (inner.y..row_limit).zip(lines.iter().skip(start)) {
+        let at = Rect::new(inner.x, y, inner.width, 1);
+        match *line {
+            Some(SettingsRow::Section(section)) => {
+                section_heading(buf, at, settings, section, cava_ok, &colors);
             }
-            match item {
-                Item::Heading(h) => section_heading(buf, Rect::new(x, y, w, 1), h, &colors),
-                Item::Row { label, value, idx } => {
-                    setting_row(
-                        buf,
-                        Rect::new(x, y, w, 1),
-                        label,
-                        value,
-                        sel == *idx,
-                        &colors,
-                    );
-                }
-                Item::Gap => {}
-            }
+            Some(row @ SettingsRow::Field(field)) => setting_row(
+                buf,
+                at,
+                field.label(),
+                &field_value(settings, field, cava_ok),
+                settings.selected == row,
+                &colors,
+            ),
+            None => {}
         }
     }
 
-    let help_text = settings_help_text(sel, cava_ok, &state.client.keymap);
-    let help_y = inner.y + inner.height.saturating_sub(1);
+    let help_text = settings_help_text(settings.selected, cava_ok, &state.client.keymap);
     let help = Paragraph::new(help_text).style(Style::default().fg(colors.muted));
-    help.render(
-        Rect::new(inner.x, help_y, inner.width, 1),
-        frame.buffer_mut(),
-    );
+    help.render(Rect::new(inner.x, row_limit, inner.width, 1), buf);
 }
 
-/// Help-line text for the selected settings field. Indices MUST track the
-/// `Item::Row { idx }` order in `render`: 11 Scrobble, 12 gain mode, 13 gain preamp, 14 Queue Filter, 15 Daemon, 16 Notifications.
-// Each setting's cava-ok/not-installed cases kept adjacent; merging would split setting 2.
-#[allow(clippy::match_same_arms)]
-fn settings_help_text(sel: usize, cava_ok: bool, keymap: &Keymap) -> String {
+const fn on_off(v: bool) -> &'static str {
+    if v {
+        "On"
+    } else {
+        "Off"
+    }
+}
+
+/// The value column of one row.
+fn field_value(s: &SettingsState, field: SettingsField, cava_ok: bool) -> String {
+    if field.needs_cava() && !cava_ok {
+        return if field == SettingsField::Cava {
+            "Off (cava not found)".to_string()
+        } else {
+            "N/A".to_string()
+        };
+    }
+    match field {
+        SettingsField::Theme => s.theme_name().to_string(),
+        SettingsField::Cava => on_off(s.cava_enabled).to_string(),
+        SettingsField::CavaSize => format!("{}%", s.cava_size),
+        SettingsField::CavaAxes => on_off(s.cava_view.axes).to_string(),
+        SettingsField::CavaColors => s.cava_colors_text().to_string(),
+        SettingsField::CavaOption(opt) => s.cava_option_text(opt),
+        SettingsField::CoverArt => on_off(s.cover_art).to_string(),
+        SettingsField::CoverArtSize => format!("{} rows", s.cover_art_size),
+        SettingsField::Repeat => match s.repeat_mode {
+            crate::config::RepeatMode::Off => "Off",
+            crate::config::RepeatMode::One => "One",
+            crate::config::RepeatMode::All => "All",
+        }
+        .to_string(),
+        SettingsField::AutoContinue => on_off(s.auto_continue).to_string(),
+        SettingsField::Scrobble => on_off(s.scrobble).to_string(),
+        SettingsField::ReplayGain => s.replay_gain.label().to_string(),
+        SettingsField::ReplayGainPreamp => format!("{:+} dB", s.replay_gain_preamp),
+        SettingsField::QueueFilter => on_off(s.queue_filter).to_string(),
+        SettingsField::Daemon => on_off(s.daemon_enabled).to_string(),
+        SettingsField::Notifications => on_off(s.notifications).to_string(),
+    }
+}
+
+/// Help-line text for the selected row.
+fn settings_help_text(row: SettingsRow, cava_ok: bool, keymap: &Keymap) -> String {
     let arrows = keymap.first_labels(&[Action::SettingDecrease, Action::SettingIncrease], " ");
     let change = or_list(
         keymap.labels(Action::SettingDecrease),
         keymap.labels(Action::SettingIncrease),
     );
-    match sel {
-        0 => format!("{change} to change theme (auto-saves)"),
-        1 if cava_ok => format!("{change} to toggle cava visualizer (auto-saves)"),
-        1 => "cava is not installed on this system".to_string(),
-        2 if cava_ok => format!("{arrows} to adjust cava size (10%-80%, step 5)"),
-        2 => "cava is not installed on this system".to_string(),
-        3 if cava_ok => format!("{arrows} to set the band count (Auto, or 8-256 in steps of 8)"),
-        4 if cava_ok => format!("{arrows} to set the lowest frequency shown (10 Hz-500 Hz)"),
-        5 if cava_ok => format!("{arrows} to set the highest frequency shown (2 kHz-24 kHz)"),
-        6 if cava_ok => {
+    let field = match row {
+        SettingsRow::Section(_) => {
+            let toggle = or_list(Vec::new(), keymap.labels(Action::SettingIncrease));
+            return format!("{toggle} to open or close this section");
+        }
+        SettingsRow::Field(f) if f.needs_cava() && !cava_ok => {
+            return "cava is not installed on this system".to_string();
+        }
+        SettingsRow::Field(f) => f,
+    };
+    match field {
+        SettingsField::Theme => format!("{change} to change theme (auto-saves)"),
+        SettingsField::Cava => format!("{change} to toggle cava visualizer (auto-saves)"),
+        SettingsField::CavaSize => format!("{arrows} to adjust cava size (10%-80%, step 5)"),
+        SettingsField::CavaAxes => {
             format!("{change} to toggle axes (level is relative to the loudest bar, not dB)")
         }
-        3..=6 => "cava is not installed on this system".to_string(),
-        7 => format!("{change} to toggle cover art in the now-playing section"),
-        8 => {
+        SettingsField::CavaColors => {
+            format!("{change} to pick the colors (auto / theme / cava config)")
+        }
+        SettingsField::CavaOption(opt) => {
+            format!(
+                "{arrows} {}; past either end = cava config",
+                option_help(opt)
+            )
+        }
+        SettingsField::CoverArt => {
+            format!("{change} to toggle cover art in the now-playing section")
+        }
+        SettingsField::CoverArtSize => {
             format!("{arrows} to adjust now-playing height when art is visible (8-24 rows, step 2)")
         }
-        9 => format!("{change} to cycle repeat mode (off / one / all)"),
-        10 => format!("{change} to toggle auto-continue (random songs when queue ends)"),
-        11 => format!("{change} to toggle scrobbling (report plays to the server)"),
-        12 => format!("{change} to cycle ReplayGain (off / track / album); on is not bit-perfect"),
-        13 => format!("{arrows} to adjust the ReplayGain preamp (-15 to +15 dB, step 1)"),
-        14 => {
+        SettingsField::Repeat => format!("{change} to cycle repeat mode (off / one / all)"),
+        SettingsField::AutoContinue => {
+            format!("{change} to toggle auto-continue (random songs when queue ends)")
+        }
+        SettingsField::Scrobble => {
+            format!("{change} to toggle scrobbling (report plays to the server)")
+        }
+        SettingsField::ReplayGain => {
+            format!("{change} to cycle ReplayGain (off / track / album); on is not bit-perfect")
+        }
+        SettingsField::ReplayGainPreamp => {
+            format!("{arrows} to adjust the ReplayGain preamp (-15 to +15 dB, step 1)")
+        }
+        SettingsField::QueueFilter => {
             format!("{change} to toggle the QueueFilter rules from config.toml (bulk adds skip matches)")
         }
-        15 => format!("{change} to toggle background daemon (takes effect on next launch)"),
-        16 => format!("{change} to toggle desktop notifications on track change"),
-        _ => String::new(),
+        SettingsField::Daemon => {
+            format!("{change} to toggle background daemon (takes effect on next launch)")
+        }
+        SettingsField::Notifications => {
+            format!("{change} to toggle desktop notifications on track change")
+        }
+    }
+}
+
+const fn option_help(opt: CavaOption) -> &'static str {
+    match opt {
+        CavaOption::Bands => "band count (Auto, 8-256)",
+        CavaOption::LowFreq => "lowest frequency (10-500 Hz)",
+        CavaOption::HighFreq => "highest frequency (2-24 kHz)",
+        CavaOption::BarWidth => "columns per bar (Auto, 1-8)",
+        CavaOption::BarSpacing => "columns between bars (0-4)",
+        CavaOption::Orientation => "side the bars grow from",
+        CavaOption::Stereo => "left and right channels apart",
+        CavaOption::Reverse => "high frequencies first",
+        CavaOption::Framerate => "frame rate (15-144)",
+        CavaOption::Autosens => "automatic sensitivity",
+        CavaOption::Sensitivity => "sensitivity (10-500%)",
+        CavaOption::NoiseReduction => "0% fast, 100% smooth",
+        CavaOption::Monstercat => "smooth bars into peaks",
+        CavaOption::Waves => "smooth bars into waves",
     }
 }
 
@@ -277,14 +216,30 @@ fn or_list(left: Vec<String>, right: Vec<String>) -> String {
     }
 }
 
-fn section_heading(buf: &mut Buffer, area: Rect, label: &str, colors: &ThemeColors) {
-    let line = Line::from(vec![Span::styled(
-        label.to_string(),
-        Style::default()
-            .fg(colors.accent)
-            .add_modifier(Modifier::BOLD),
-    )]);
-    Paragraph::new(line).render(area, buf);
+fn section_heading(
+    buf: &mut Buffer,
+    area: Rect,
+    settings: &SettingsState,
+    section: SettingsSection,
+    cava_ok: bool,
+    colors: &ThemeColors,
+) {
+    let closed = settings.closed.contains(&section);
+    let mut style = Style::default()
+        .fg(colors.accent)
+        .add_modifier(Modifier::BOLD);
+    if settings.selected == SettingsRow::Section(section) {
+        style = style.add_modifier(Modifier::REVERSED);
+    }
+    let arrow = if closed { '▸' } else { '▾' };
+    let mut spans = vec![Span::styled(format!("{arrow} {}", section.label()), style)];
+    if closed && section == SettingsSection::Visualizer {
+        spans.push(Span::styled(
+            format!("  {}", field_value(settings, SettingsField::Cava, cava_ok)),
+            Style::default().fg(colors.muted),
+        ));
+    }
+    Paragraph::new(Line::from(spans)).render(area, buf);
 }
 
 const LABEL_COL_WIDTH: u16 = 18;
@@ -333,66 +288,56 @@ fn setting_row(
 
 #[cfg(test)]
 mod tests {
-    use super::settings_help_text;
+    use super::{settings_help_text, SettingsField, SettingsSection};
     use crate::app::keys::{Action, Keymap};
+    use crate::app::settings_rows::SettingsRow;
     use crate::config::{KeyValue, KeysConfig};
 
     #[test]
-    fn help_text_tracks_each_field_index() {
+    fn help_text_gates_cava_rows_on_availability() {
+        let map = Keymap::default();
+        for field in SettingsSection::Visualizer.fields() {
+            assert!(settings_help_text(field.into(), false, &map).contains("not installed"));
+            assert!(!settings_help_text(field.into(), true, &map).contains("not installed"));
+        }
         assert!(
-            settings_help_text(10, true, &Keymap::default()).contains("auto-continue"),
-            "idx 10 is Auto-continue"
-        );
-        assert!(
-            settings_help_text(11, true, &Keymap::default()).contains("scrobbling"),
-            "idx 11 is Scrobble, not the daemon row"
-        );
-        assert!(
-            settings_help_text(12, true, &Keymap::default()).contains("ReplayGain (off"),
-            "idx 12 is ReplayGain"
-        );
-        assert!(
-            settings_help_text(13, true, &Keymap::default()).contains("preamp"),
-            "idx 13 is the ReplayGain preamp"
-        );
-        assert!(
-            settings_help_text(14, true, &Keymap::default()).contains("QueueFilter"),
-            "idx 14 is Queue Filter"
-        );
-        assert!(
-            settings_help_text(15, true, &Keymap::default()).contains("daemon"),
-            "idx 15 is Daemon"
-        );
-        assert!(
-            settings_help_text(16, true, &Keymap::default()).contains("notifications"),
-            "idx 16 is Desktop Notifications"
-        );
-        assert_eq!(
-            settings_help_text(17, true, &Keymap::default()),
-            "",
-            "no field beyond Notifications"
+            !settings_help_text(SettingsField::Theme.into(), false, &map).contains("not installed")
         );
     }
 
     #[test]
-    fn help_text_gates_cava_rows_on_availability() {
-        assert!(settings_help_text(1, true, &Keymap::default()).contains("cava visualizer"));
-        assert!(settings_help_text(1, false, &Keymap::default()).contains("not installed"));
-        assert!(settings_help_text(2, false, &Keymap::default()).contains("not installed"));
-        for sel in 3..=6 {
-            assert!(settings_help_text(sel, false, &Keymap::default()).contains("not installed"));
-            assert!(!settings_help_text(sel, true, &Keymap::default()).contains("not installed"));
+    fn every_label_fits_its_column_and_help_fits_80_columns() {
+        for section in SettingsSection::ALL {
+            for field in section.fields() {
+                assert!(
+                    field.label().len() < usize::from(super::LABEL_COL_WIDTH),
+                    "{field:?}"
+                );
+                if matches!(field, SettingsField::CavaOption(_)) {
+                    let help = settings_help_text(field.into(), true, &Keymap::default());
+                    assert!(help.chars().count() <= 78, "{help}");
+                }
+            }
         }
+    }
+
+    #[test]
+    fn heading_help_names_the_toggle_keys() {
+        let row = SettingsRow::Section(SettingsSection::Visualizer);
+        assert_eq!(
+            settings_help_text(row, false, &Keymap::default()),
+            "→ or Enter to open or close this section"
+        );
     }
 
     #[test]
     fn help_text_names_the_active_keys() {
         assert_eq!(
-            settings_help_text(0, true, &Keymap::default()),
+            settings_help_text(SettingsField::Theme.into(), true, &Keymap::default()),
             "← → or Enter to change theme (auto-saves)"
         );
         assert_eq!(
-            settings_help_text(2, true, &Keymap::default()),
+            settings_help_text(SettingsField::CavaSize.into(), true, &Keymap::default()),
             "← → to adjust cava size (10%-80%, step 5)"
         );
         let mut cfg = KeysConfig::new();
@@ -405,11 +350,11 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(map.labels(Action::SettingIncrease), ["d", "x"]);
         assert_eq!(
-            settings_help_text(0, true, &map),
+            settings_help_text(SettingsField::Theme.into(), true, &map),
             "a d or x to change theme (auto-saves)"
         );
         assert_eq!(
-            settings_help_text(2, true, &map),
+            settings_help_text(SettingsField::CavaSize.into(), true, &map),
             "a d to adjust cava size (10%-80%, step 5)"
         );
     }

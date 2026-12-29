@@ -21,6 +21,7 @@ mod mouse_library;
 mod mouse_playlists;
 pub mod page_state;
 pub mod paging;
+pub mod settings_rows;
 pub mod spawn_daemon;
 pub mod state;
 
@@ -65,6 +66,10 @@ pub struct App {
     /// Holding the `NamedTempFile` keeps the cava config alive and
     /// removes it on drop / `stop_cava`.
     pub(crate) cava_config: Option<tempfile::NamedTempFile>,
+    /// When the running cava was started; an exit soon after is a refused config.
+    pub(crate) cava_started: Option<std::time::Instant>,
+    /// Text of a user cava config that cava refused; ignored until it changes.
+    pub(crate) cava_refused: Option<String>,
     pub(crate) last_click: Option<(u16, u16, std::time::Instant)>,
     /// Guard must never span an .await; `clippy::await_holding_lock` enforces.
     pub(crate) cover_art: std::sync::Arc<std::sync::Mutex<crate::ui::cover_art::CoverArtState>>,
@@ -90,6 +95,8 @@ impl App {
             cava_pty_master: None,
             cava_parser: None,
             cava_config: None,
+            cava_started: None,
+            cava_refused: None,
             last_click: None,
             cover_art: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::ui::cover_art::CoverArtState {
@@ -121,6 +128,8 @@ impl App {
             cava_pty_master: None,
             cava_parser: None,
             cava_config: None,
+            cava_started: None,
+            cava_refused: None,
             last_click: None,
             cover_art: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::ui::cover_art::CoverArtState {
@@ -239,20 +248,7 @@ impl App {
 
         self.load_and_apply_themes().await;
         self.probe_cava_available().await;
-        let cava_available = self.client_state.read().await.cava_available;
-
-        {
-            let cs = self.client_state.read().await;
-            if cs.settings_state.cava_enabled && cava_available {
-                let td = cs.settings_state.current_theme();
-                let g = td.cava_gradient.clone();
-                let h = td.cava_horizontal_gradient.clone();
-                let size = u32::from(cs.settings_state.cava_size);
-                let view = cs.settings_state.cava_view;
-                drop(cs);
-                self.start_cava(&g, &h, size, view);
-            }
-        }
+        self.launch_cava().await;
 
         enable_raw_mode().map_err(UiError::TerminalInit)?;
         let mut stdout = io::stdout();

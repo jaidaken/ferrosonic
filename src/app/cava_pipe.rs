@@ -4,18 +4,19 @@ use std::os::unix::io::FromRawFd;
 
 use tracing::{error, info};
 
-use super::{App, CavaColor, CavaRow, CavaSpan};
-use crate::cava_view::{band_layout, BandLayout, CavaView};
+use super::{App, CavaColor, CavaRow, CavaSpan, SettingsState};
+use crate::cava_user::CavaUserConfig;
+use crate::cava_view::{BandLayout, CavaColors, CavaOption, CavaPlan, CavaView};
+use crate::ui::theme::ThemeData;
+
+/// A cava that dies this soon after its start refused its config.
+const CAVA_STARTUP: std::time::Duration = std::time::Duration::from_secs(5);
+/// Longest cava error text put in a notification.
+const CAVA_ERROR_CHARS: usize = 160;
 
 impl App {
     /// Spawn cava on a pty sized to the terminal, replacing any running instance.
-    pub fn start_cava(
-        &mut self,
-        cava_gradient: &[String; 8],
-        cava_horizontal_gradient: &[String; 8],
-        cava_size: u32,
-        view: CavaView,
-    ) {
+    pub fn start_cava(&mut self, settings: &SettingsState) {
         self.stop_cava();
 
         // Backstop: remove cava configs leaked by a SIGKILLed prior session.
@@ -26,10 +27,13 @@ impl App {
         );
 
         let (term_w, term_h) = crossterm::terminal::size().unwrap_or((80, 24));
-        let layout = band_layout(view.plot_width(term_w), view.bands);
+        let view = &settings.cava_view;
+        let plan = settings.cava_plan();
         let axis_rows = u16::from(view.axes);
-        let cava_h = crate::num::u16_sat((u32::from(term_h) * cava_size / 100).max(4))
-            .saturating_sub(axis_rows);
+        let cava_h =
+            crate::num::u16_sat((u32::from(term_h) * u32::from(settings.cava_size) / 100).max(4))
+                .saturating_sub(axis_rows);
+        let layout = plan.layout(view.plot_width(term_w), cava_h);
         let cava_w = layout.cols.max(1);
 
         let mut master: libc::c_int = 0;
@@ -62,25 +66,17 @@ impl App {
         let slave_stdout = unsafe { std::fs::File::from_raw_fd(slave) };
         let slave_stdin = unsafe { std::fs::File::from_raw_fd(slave_stdin_fd) };
         let slave_stderr = unsafe { std::fs::File::from_raw_fd(slave_stderr_fd) };
-        let cfg_body = generate_cava_config(cava_gradient, cava_horizontal_gradient, view, layout);
-        let cfg = match tempfile::Builder::new()
-            .prefix("ferrosonic-cava-")
-            .suffix(".conf")
-            .tempfile()
-        {
-            Ok(mut f) => {
-                use std::io::Write as _;
-                if let Err(e) = f.write_all(cfg_body.as_bytes()) {
-                    error!("Failed to write cava config: {}", e);
-                    unsafe {
-                        libc::close(master);
-                    }
-                    return;
-                }
-                f
-            }
+        let cfg_body = generate_cava_config(
+            settings.current_theme(),
+            view,
+            &settings.cava_user,
+            &plan,
+            layout,
+        );
+        let cfg = match write_cava_config(&cfg_body) {
+            Ok(f) => f,
             Err(e) => {
-                error!("Failed to create cava temp file: {}", e);
+                error!("Failed to write cava config: {}", e);
                 unsafe {
                     libc::close(master);
                 }
@@ -110,6 +106,7 @@ impl App {
                 self.cava_pty_master = Some(master_file);
                 self.cava_parser = Some(parser);
                 self.cava_config = Some(cfg);
+                self.cava_started = Some(std::time::Instant::now());
                 info!("Cava started in noncurses mode ({}x{})", cava_w, cava_h);
             }
             Err(e) => {
@@ -118,6 +115,72 @@ impl App {
                     libc::close(master);
                 }
             }
+        }
+    }
+
+    /// The user's cava config as it is on disk now; empty while cava refuses that text.
+    pub(super) fn load_cava_user(&self) -> CavaUserConfig {
+        let user = CavaUserConfig::load();
+        if self.cava_refused.as_deref() == Some(user.text()) {
+            CavaUserConfig::default()
+        } else {
+            user
+        }
+    }
+
+    /// Load the user's cava config, and start cava when the visualiser is on.
+    pub(super) async fn launch_cava(&mut self) {
+        let user = self.load_cava_user();
+        let wanted = {
+            let mut cs = self.client_state.write().await;
+            // Settings shows these values even while the visualiser is off.
+            cs.settings_state.cava_user = user;
+            cs.cava_available && cs.settings_state.cava_enabled
+        };
+        if wanted {
+            self.restart_cava().await;
+        }
+    }
+
+    /// Restart a running cava at the new terminal size.
+    pub(super) async fn resize_cava(&mut self) {
+        if self.cava_parser.is_some() {
+            self.client_state.write().await.cava_screen.clear();
+            self.restart_cava().await;
+        }
+    }
+
+    /// Re-read the user's cava config, then start cava with the current settings.
+    pub(super) async fn restart_cava(&mut self) {
+        let user = self.load_cava_user();
+        let settings = {
+            let mut cs = self.client_state.write().await;
+            cs.settings_state.cava_user = user;
+            cs.settings_state.clone()
+        };
+        self.start_cava(&settings);
+    }
+
+    /// Report why cava refused to start; retry once without the user's config.
+    async fn recover_cava(&mut self, why: &str) {
+        let user = {
+            let mut cs = self.client_state.write().await;
+            cs.cava_screen.clear();
+            std::mem::take(&mut cs.settings_state.cava_user)
+        };
+        error!("cava exited at start: {why}");
+        let message = if user.is_empty() {
+            format!("Cava exited: {why}")
+        } else {
+            format!("Your cava config was ignored: {why}")
+        };
+        self.client_state.write().await.notify_error(message);
+        if user.is_empty() {
+            // cava fails without the user's config too, so that config is not to blame.
+            self.cava_refused = None;
+        } else {
+            self.cava_refused = Some(user.text().to_string());
+            self.restart_cava().await;
         }
     }
 
@@ -134,7 +197,7 @@ impl App {
     }
 
     /// Drains cava pty into `client_state.cava_screen` for local render.
-    pub async fn read_cava_output(&mut self) {
+    pub(super) async fn read_cava_output(&mut self) {
         let (Some(ref mut master), Some(ref mut parser)) =
             (&mut self.cava_pty_master, &mut self.cava_parser)
         else {
@@ -150,14 +213,41 @@ impl App {
             }
             DrainOutcome::NoData => {}
             DrainOutcome::Eof | DrainOutcome::HardError => {
-                if let Some(mut child) = self.cava_process.take() {
-                    let _ = child.try_wait();
+                let why = cava_error_text(parser.screen());
+                let early = self
+                    .cava_started
+                    .is_some_and(|at| at.elapsed() < CAVA_STARTUP);
+                self.stop_cava();
+                if early {
+                    self.recover_cava(&why).await;
+                } else {
+                    let mut cs = self.client_state.write().await;
+                    cs.cava_screen.clear();
+                    cs.notify_error("Cava stopped");
                 }
-                self.cava_pty_master = None;
-                self.cava_parser = None;
             }
         }
     }
+}
+
+fn write_cava_config(body: &str) -> std::io::Result<tempfile::NamedTempFile> {
+    use std::io::Write as _;
+    let mut f = tempfile::Builder::new()
+        .prefix("ferrosonic-cava-")
+        .suffix(".conf")
+        .tempfile()?;
+    f.write_all(body.as_bytes())?;
+    Ok(f)
+}
+
+/// What cava printed before it exited, on one bounded line.
+fn cava_error_text(screen: &vt100::Screen) -> String {
+    let text = screen.contents();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return "no message".to_string();
+    }
+    words.join(" ").chars().take(CAVA_ERROR_CHARS).collect()
 }
 
 /// Result of one non-blocking drain of the cava pty.
@@ -266,85 +356,120 @@ const fn vt100_color_to_cava(color: vt100::Color) -> CavaColor {
     }
 }
 
-/// Render a cava config with the theme's gradients, band layout and frequency range.
-#[must_use]
-pub fn generate_cava_config(
-    g: &[String; 8],
-    h: &[String; 8],
-    view: CavaView,
-    layout: BandLayout,
-) -> String {
-    let bars = if view.bands == 0 { 0 } else { layout.bands };
-    format!(
-        "\
+/// Values ferrosonic wants when the user's cava config does not set them.
+const BASE_CONFIG: &str = "\
 [general]
 framerate = 60
 autosens = 1
 overshoot = 0
-bars = {bars}
-bar_width = {bar_width}
-bar_spacing = 0
-lower_cutoff_freq = {low}
-higher_cutoff_freq = {high}
-
-[input]
-sample_rate = 96000
-sample_bits = 32
-remix = 1
-
-[output]
-method = noncurses
-orientation = horizontal
-channels = mono
-mono_option = average
-synchronized_sync = 1
-disable_blanking = 1
-
-[color]
-gradient = 1
-gradient_color_1 = '{g0}'
-gradient_color_2 = '{g1}'
-gradient_color_3 = '{g2}'
-gradient_color_4 = '{g3}'
-gradient_color_5 = '{g4}'
-gradient_color_6 = '{g5}'
-gradient_color_7 = '{g6}'
-gradient_color_8 = '{g7}'
-horizontal_gradient = 1
-horizontal_gradient_color_1 = '{h0}'
-horizontal_gradient_color_2 = '{h1}'
-horizontal_gradient_color_3 = '{h2}'
-horizontal_gradient_color_4 = '{h3}'
-horizontal_gradient_color_5 = '{h4}'
-horizontal_gradient_color_6 = '{h5}'
-horizontal_gradient_color_7 = '{h6}'
-horizontal_gradient_color_8 = '{h7}'
 
 [smoothing]
 monstercat = 0
 waves = 0
 noise_reduction = 11
-",
-        bar_width = layout.bar_width,
-        low = view.low_hz,
-        high = view.high_hz,
-        g0 = g[0],
-        g1 = g[1],
-        g2 = g[2],
-        g3 = g[3],
-        g4 = g[4],
-        g5 = g[5],
-        g6 = g[6],
-        g7 = g[7],
-        h0 = h[0],
-        h1 = h[1],
-        h2 = h[2],
-        h3 = h[3],
-        h4 = h[4],
-        h5 = h[5],
-        h6 = h[6],
-        h7 = h[7],
-    )
+";
+
+/// Capture format for the default input; a method the user picked keeps cava's own.
+const BASE_INPUT: &str = "
+[input]
+sample_rate = 96000
+sample_bits = 32
+remix = 1
+";
+
+/// Build cava's config in three layers: ferrosonic defaults, the user's cava
+/// config, then overrides. cava keeps the last value of a repeated key.
+#[must_use]
+pub fn generate_cava_config(
+    theme: &ThemeData,
+    view: &CavaView,
+    user: &CavaUserConfig,
+    plan: &CavaPlan,
+    layout: BandLayout,
+) -> String {
+    let mut parts = vec![BASE_CONFIG.to_string()];
+    if user.default_input() {
+        parts.push(BASE_INPUT.to_string());
+    }
+    parts.push(user.text().to_string());
+    parts.push(output_config(plan, layout));
+    for opt in [
+        CavaOption::Framerate,
+        CavaOption::Autosens,
+        CavaOption::Sensitivity,
+        CavaOption::NoiseReduction,
+        CavaOption::Monstercat,
+        CavaOption::Waves,
+    ] {
+        if view.get(opt).is_some() {
+            if let Some((section, key)) = opt.ini_key().split_once(':') {
+                parts.push(format!("[{section}]\n{key} = {}", plan.get(opt)));
+            }
+        }
+    }
+    let use_theme = match view.colors {
+        CavaColors::Auto => !user.has_colors(),
+        CavaColors::Theme => true,
+        CavaColors::Cava => false,
+    };
+    if use_theme {
+        parts.push(theme_config(theme));
+    }
+    // The blank line ends a user file whose last line is a "\\" continuation.
+    parts.join("\n\n") + "\n"
+}
+
+/// The part ferrosonic must own: the output it can capture, and bars that fit the pane.
+fn output_config(plan: &CavaPlan, layout: BandLayout) -> String {
+    let stereo = plan.get(CavaOption::Stereo) != 0;
+    // cava rejects a fixed count below one bar per channel.
+    let auto = plan.get(CavaOption::Bands) == 0 || (stereo && layout.bands < 2);
+    let mut lines = vec![
+        "[general]".to_string(),
+        format!("bars = {}", if auto { 0 } else { layout.bands }),
+        format!("bar_width = {}", layout.bar_width),
+        format!("bar_spacing = {}", layout.bar_spacing),
+        format!("lower_cutoff_freq = {}", plan.get(CavaOption::LowFreq)),
+        format!("higher_cutoff_freq = {}", plan.get(CavaOption::HighFreq)),
+    ];
+    if plan.axes {
+        lines.push("max_height = 100".to_string());
+    }
+    lines.extend([
+        "[output]".to_string(),
+        "method = noncurses".to_string(),
+        format!("orientation = {}", plan.orientation().ini_value()),
+        format!("channels = {}", if stereo { "stereo" } else { "mono" }),
+        format!("reverse = {}", plan.get(CavaOption::Reverse)),
+        "xaxis = none".to_string(),
+        "synchronized_sync = 1".to_string(),
+        "disable_blanking = 1".to_string(),
+    ]);
+    if !stereo {
+        // cava exits on split_stereo with mono output.
+        lines.push("split_stereo = 0".to_string());
+    }
+    if plan.axes {
+        lines.push("waveform = 0".to_string());
+    }
+    lines.join("\n")
+}
+
+fn theme_config(theme: &ThemeData) -> String {
+    let mut lines = vec![
+        "[color]\ntheme = none\nbackground = default\nforeground = default\nblend_direction = up"
+            .to_string(),
+    ];
+    for (name, stops) in [
+        ("gradient", &theme.cava_gradient),
+        ("horizontal_gradient", &theme.cava_horizontal_gradient),
+    ] {
+        lines.push(format!("{name} = 1"));
+        for (i, color) in stops.iter().enumerate() {
+            lines.push(format!("{name}_color_{} = '{color}'", i + 1));
+        }
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]

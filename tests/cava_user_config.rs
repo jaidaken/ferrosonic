@@ -1,0 +1,206 @@
+//! The user's own cava config, end to end: read, refused, and accepted by a real cava.
+
+mod common;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use ferrosonic::app::event_source::ChannelEventSource;
+use ferrosonic::app::settings_rows::SettingsField;
+use ferrosonic::app::App;
+use ferrosonic::cava_view::{CavaOption, CavaView};
+use ferrosonic::config::Config;
+use ferrosonic::io_util::atomic_write_bytes;
+use ratatui::{backend::TestBackend, Terminal};
+use serial_test::serial;
+
+type R = Result<(), Box<dyn std::error::Error>>;
+
+fn press(code: KeyCode) -> Event {
+    Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+fn write_user_config(home: &Path, text: &str) -> R {
+    std::fs::create_dir_all(home.join("cava"))?;
+    atomic_write_bytes(&home.join("cava/config"), text.as_bytes())?;
+    std::env::set_var("XDG_CONFIG_HOME", home);
+    Ok(())
+}
+
+async fn app(home: &Path, view: CavaView) -> App {
+    std::env::set_var("FERROSONIC_CONFIG_DIR", home.join("ferrosonic"));
+    let mut config = Config::new();
+    config.daemon = false;
+    config.cava_overrides = view;
+    let app = App::new(config);
+    let mut cs = app.client_state.write().await;
+    cs.cava_available = true;
+    cs.settings_state.selected = SettingsField::Cava.into();
+    drop(cs);
+    app
+}
+
+/// Turn cava on from Settings and run the event loop until it draws, then for `settle`. Returns the
+/// notification on screen before `q`, which clears it.
+async fn run_cava(app: &mut App, settle: Duration) -> Result<String, Box<dyn std::error::Error>> {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
+    let (tx, mut source) = ChannelEventSource::new();
+    let client_state = app.client_state.clone();
+    let keys = async {
+        tx.send(press(KeyCode::F(6))).await?;
+        tx.send(press(KeyCode::Right)).await?;
+        // Bounded wait for the first frame or report; a loaded machine is slow.
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let cs = client_state.read().await;
+            let reported = cs
+                .notification
+                .as_ref()
+                .is_some_and(|n| n.message != "Cava: On");
+            if reported || !cs.cava_screen.is_empty() {
+                break;
+            }
+        }
+        tokio::time::sleep(settle).await;
+        let note = client_state
+            .read()
+            .await
+            .notification
+            .as_ref()
+            .map_or_else(String::new, |n| n.message.clone());
+        tx.send(press(KeyCode::Char('q'))).await?;
+        Ok::<String, Box<dyn std::error::Error>>(note)
+    };
+    let (sent, ran) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(keys, app.run_with_source(&mut terminal, &mut source))
+    })
+    .await?;
+    app.stop_cava();
+    ran?;
+    sent
+}
+
+async fn screen_text(app: &App) -> String {
+    let cs = app.client_state.read().await;
+    cs.cava_screen
+        .iter()
+        .flat_map(|row| row.spans.iter().map(|s| s.text.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_refused_cava_config_is_reported_and_cava_restarts_without_it() -> R {
+    let home = common::tempdir();
+    let path = fake_cava(
+        home.path(),
+        "#!/bin/sh\nif grep -q 'not ini' \"$2\"; then echo 'syntax error'; exit 1; fi\necho BARS\nexec sleep 20\n",
+    )?;
+    write_user_config(home.path(), "[general]\nframerate = 30\nnot ini\n")?;
+
+    let mut app = app(home.path(), CavaView::default()).await;
+    let ran = run_cava(&mut app, Duration::from_millis(1500)).await;
+    std::env::set_var("PATH", path);
+    assert_eq!(ran?, "Your cava config was ignored: syntax error");
+    assert!(screen_text(&app).await.contains("BARS"), "cava runs again");
+    let cs = app.client_state.read().await;
+    assert_eq!(
+        cs.settings_state.cava_option_text(CavaOption::Framerate),
+        "60 fps (default)",
+        "Settings stops showing the refused values"
+    );
+    Ok(())
+}
+
+/// Put a fake `cava` first on PATH; returns the old PATH to restore.
+fn fake_cava(home: &Path, script: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    let fake = bin.join("cava");
+    atomic_write_bytes(&fake, script.as_bytes())?;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
+    let path = std::env::var("PATH")?;
+    std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+    Ok(path)
+}
+
+#[tokio::test]
+#[serial]
+async fn a_cava_that_always_fails_does_not_blame_the_users_config() -> R {
+    let home = common::tempdir();
+    let path = fake_cava(home.path(), "#!/bin/sh\necho 'no audio'\nexit 1\n")?;
+    write_user_config(home.path(), "[general]\nframerate = 30\n")?;
+    let mut app = app(home.path(), CavaView::default()).await;
+    let ran = run_cava(&mut app, Duration::from_millis(1500)).await;
+    std::env::set_var("PATH", path);
+    assert_eq!(ran?, "Cava exited: no audio");
+
+    // The next key press reads the config again, because it was never at fault.
+    app.handle_event(press(KeyCode::Down)).await?;
+    let cs = app.client_state.read().await;
+    assert_eq!(
+        cs.settings_state.cava_option_text(CavaOption::Framerate),
+        "30 fps (cava config)"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_step_starts_from_the_cava_config_as_it_is_now() -> R {
+    let home = common::tempdir();
+    write_user_config(home.path(), "[general]\nframerate = 30\n")?;
+    let mut app = app(home.path(), CavaView::default()).await;
+    app.handle_event(press(KeyCode::F(6))).await?;
+    app.client_state.write().await.settings_state.selected =
+        SettingsField::CavaOption(CavaOption::Framerate).into();
+    write_user_config(home.path(), "[general]\nframerate = 90\n")?;
+    app.handle_event(press(KeyCode::Right)).await?;
+    let view = app.client_state.read().await.settings_state.cava_view;
+    assert_eq!(view.framerate, Some(120));
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_real_cava_accepts_every_orientation_channel_and_axes_combination() -> R {
+    if std::process::Command::new("cava")
+        .arg("-v")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: cava binary not available");
+        return Ok(());
+    }
+    let home = common::tempdir();
+    // Control: a config cava does refuse must show up within the same wait.
+    write_user_config(home.path(), "[color]\ntheme = 'missing'\n")?;
+    let mut refused = app(home.path(), CavaView::default()).await;
+    let note = run_cava(&mut refused, Duration::from_millis(250)).await?;
+    assert_ne!(note, "Cava: On");
+
+    write_user_config(
+        home.path(),
+        "[general]\nframerate = 30\nbar_width = 3\nbar_spacing = 1\n[input]\nmethod = fifo\nsource = /dev/zero\n[output]\nchannels = stereo\nmethod = raw\n",
+    )?;
+    for orientation in 0..=5 {
+        for (stereo, axes) in [(false, false), (true, false), (true, true)] {
+            for bands in [None, Some(256)] {
+                let mut view = CavaView {
+                    stereo: Some(stereo),
+                    axes,
+                    bands,
+                    high_hz: Some(24000),
+                    ..CavaView::default()
+                };
+                view.set(CavaOption::Orientation, Some(orientation));
+                let mut app = app(home.path(), view).await;
+                let note = run_cava(&mut app, Duration::from_millis(250)).await?;
+                assert_eq!(note, "Cava: On", "{view:?}");
+                assert!(!screen_text(&app).await.is_empty(), "{view:?} drew nothing");
+            }
+        }
+    }
+    Ok(())
+}

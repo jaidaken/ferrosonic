@@ -2,7 +2,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Your cava config now applies.** The visualizer reads
+  `~/.config/cava/config`, so framerate, input, smoothing, equalizer, colors
+  and cava themes carry over (#40). Only the options you change in Settings
+  override it; they are saved in `config.toml`, and your cava config is never
+  written. If cava refuses the file, ferrosonic says why and runs cava
+  without it.
+
+- **More visualizer settings.** Colors, bar width, bar spacing, orientation,
+  stereo, reverse, framerate, auto sensitivity, sensitivity, noise reduction,
+  monstercat and waves. Each row names where its value comes from; step past
+  either end of the range to follow your cava config again.
+
+- **Collapsible Settings sections.** Enter on a heading opens or closes it.
+  The cava settings moved to their own Visualizer section, closed at first.
+
 ### Changed
+
+- **The visualizer can look different after this update** if you have a
+  customised cava config. Set Cava Colors to Theme to keep the ferrosonic
+  colors. `CavaBands`, `CavaLowFreq` and `CavaHighFreq` values equal to the old
+  defaults are dropped from `config.toml` on the next save; other values stay.
+  Restart a running daemon after the update, or it refuses to save the new
+  settings.
+
+- **Axes now draw bars from the bottom.** The level labels were wrong for the
+  split layout that cava 1.0 draws.
 
 - **Cargo package name is now `ferrosonic-tui`.** The `ferrosonic` name on
   crates.io belongs to the ferrosonic-ng fork, so this project publishes as

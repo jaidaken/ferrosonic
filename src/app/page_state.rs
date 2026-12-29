@@ -1,6 +1,9 @@
 //! Per-page UI state structs.
 
 use crate::app::models::SongOption;
+use crate::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
+use crate::cava_user::CavaUserConfig;
+use crate::cava_view::{CavaColors, CavaOption, CavaPlan, CavaView};
 use crate::secret::Secret;
 use crate::subsonic::models::Child;
 use crate::ui::theme::{ThemeColors, ThemeData};
@@ -182,8 +185,10 @@ pub struct ServerState {
 // Independent settings toggles mirroring the config; orthogonal on/off flags.
 #[allow(clippy::struct_excessive_bools)]
 pub struct SettingsState {
-    /// Index of the focused settings row.
-    pub selected_field: usize,
+    /// The focused settings row.
+    pub selected: SettingsRow,
+    /// Sections whose fields are hidden.
+    pub closed: Vec<SettingsSection>,
     /// All themes available for selection.
     pub themes: Vec<ThemeData>,
     /// Index of the active theme in `themes`.
@@ -192,8 +197,10 @@ pub struct SettingsState {
     pub cava_enabled: bool,
     /// Cava visualizer height in rows.
     pub cava_size: u8,
-    /// Visualiser band count, frequency range and axes.
-    pub cava_view: crate::cava_view::CavaView,
+    /// Visualiser settings changed in ferrosonic.
+    pub cava_view: CavaView,
+    /// The user's own cava config, as read at the last cava start.
+    pub cava_user: CavaUserConfig,
     /// Takes effect on next TUI launch.
     pub daemon_enabled: bool,
     /// Auto-continue with random songs when the queue ends. Daemon fetches a fresh batch and keeps playing.
@@ -219,12 +226,14 @@ pub struct SettingsState {
 impl Default for SettingsState {
     fn default() -> Self {
         Self {
-            selected_field: 0,
+            selected: SettingsRow::Field(SettingsField::Theme),
+            closed: vec![SettingsSection::Visualizer],
             themes: vec![ThemeData::default_theme()],
             theme_index: 0,
             cava_enabled: false,
             cava_size: 40,
-            cava_view: crate::cava_view::CavaView::default(),
+            cava_view: CavaView::default(),
+            cava_user: CavaUserConfig::default(),
             daemon_enabled: true,
             auto_continue: false,
             repeat_mode: crate::config::RepeatMode::Off,
@@ -240,6 +249,69 @@ impl Default for SettingsState {
 }
 
 impl SettingsState {
+    /// The selectable rows on screen, top to bottom.
+    #[must_use]
+    pub fn rows(&self) -> Vec<SettingsRow> {
+        let mut rows = Vec::new();
+        for section in SettingsSection::ALL {
+            rows.push(SettingsRow::Section(section));
+            if !self.closed.contains(&section) {
+                rows.extend(section.fields().into_iter().map(SettingsRow::Field));
+            }
+        }
+        rows
+    }
+
+    /// Open or close a section.
+    pub fn set_open(&mut self, section: SettingsSection, open: bool) {
+        self.closed.retain(|&s| s != section);
+        if !open {
+            self.closed.push(section);
+        }
+    }
+
+    /// Every visualiser option settled against the user's cava config.
+    #[must_use]
+    pub fn cava_plan(&self) -> CavaPlan {
+        self.cava_view.resolve(&self.cava_user)
+    }
+
+    /// True while the axes dictate `opt`, so changing it would have no effect.
+    #[must_use]
+    pub const fn cava_axes_own(&self, opt: CavaOption) -> bool {
+        self.cava_view.axes
+            && matches!(
+                opt,
+                CavaOption::Orientation | CavaOption::Stereo | CavaOption::Reverse
+            )
+    }
+
+    /// A cava option's value, with its source while ferrosonic does not override it.
+    #[must_use]
+    pub fn cava_option_text(&self, opt: CavaOption) -> String {
+        let value = opt.text(self.cava_plan().get(opt));
+        if self.cava_axes_own(opt) {
+            format!("{value} (set by Cava Axes)")
+        } else if self.cava_view.get(opt).is_some() {
+            value
+        } else if self.cava_user.get(opt.ini_key()).is_some() {
+            format!("{value} (cava config)")
+        } else {
+            format!("{value} (default)")
+        }
+    }
+
+    /// The colour source, naming what `Auto` currently picks.
+    #[must_use]
+    pub fn cava_colors_text(&self) -> &'static str {
+        match self.cava_view.colors {
+            CavaColors::Auto if self.cava_user.has_colors() => "Auto (cava config)",
+            CavaColors::Auto => "Auto (theme)",
+            CavaColors::Theme => "Theme",
+            CavaColors::Cava => "Cava config",
+        }
+    }
+
     /// Name of the active theme.
     #[must_use]
     pub fn theme_name(&self) -> &str {
