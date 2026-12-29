@@ -121,13 +121,11 @@ impl App {
                                     .client
                                     .notify(format!("Playing album: {album_name} ({count} songs)"));
                             }
-                            let _ = self
-                                .client
-                                .request(DaemonRequest::EnqueueSongs {
-                                    songs,
-                                    mode: EnqueueMode::Replace { play_from: Some(0) },
-                                })
-                                .await;
+                            self.send(DaemonRequest::EnqueueSongs {
+                                songs,
+                                mode: EnqueueMode::Replace { play_from: Some(0) },
+                            })
+                            .await;
                             self.last_click = Some((x, y, std::time::Instant::now()));
                             return Ok(());
                         }
@@ -146,13 +144,11 @@ impl App {
                                 };
                                 state.client.notify(format!("Playing: {title}"));
                             }
-                            let _ = self
-                                .client
-                                .request(DaemonRequest::EnqueueSongs {
-                                    songs: vec![song],
-                                    mode: EnqueueMode::Replace { play_from: Some(0) },
-                                })
-                                .await;
+                            self.send(DaemonRequest::EnqueueSongs {
+                                songs: vec![song],
+                                mode: EnqueueMode::Replace { play_from: Some(0) },
+                            })
+                            .await;
                             self.last_click = Some((x, y, std::time::Instant::now()));
                             return Ok(());
                         }
@@ -204,13 +200,11 @@ impl App {
                     let _ = state;
                     drop(cs);
                     drop(ds);
-                    let _ = self
-                        .client
-                        .request(DaemonRequest::EnqueueSongs {
-                            songs,
-                            mode: EnqueueMode::PlayPicked(item_index),
-                        })
-                        .await;
+                    self.send(DaemonRequest::EnqueueSongs {
+                        songs,
+                        mode: EnqueueMode::PlayPicked(item_index),
+                    })
+                    .await;
                     self.last_click = Some((x, y, std::time::Instant::now()));
                     return Ok(());
                 }

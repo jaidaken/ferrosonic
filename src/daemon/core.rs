@@ -150,6 +150,9 @@ impl Drop for ClientGuard {
 pub struct DaemonCore {
     /// Shared daemon state mirror.
     pub state: SharedDaemonState,
+    /// Serialises setters that also reconfigure mpv or the server client, so the
+    /// last saved value is the last applied. Taken before every other lock.
+    pub(super) apply_lock: Mutex<()>,
     /// mpv process and IPC controller.
     pub mpv: Mutex<MpvController>,
     /// `PipeWire` sample-rate controller.
@@ -258,6 +261,7 @@ impl DaemonCore {
 
         let core = Arc::new(Self {
             state,
+            apply_lock: Mutex::new(()),
             mpv: Mutex::new(mpv),
             pipewire: Mutex::new(pipewire),
             subsonic: RwLock::new(subsonic),

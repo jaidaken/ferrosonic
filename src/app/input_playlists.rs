@@ -175,13 +175,11 @@ impl App {
                             let _ = state;
                             drop(cs);
                             drop(ds);
-                            let _ = self
-                                .client
-                                .request(DaemonRequest::EnqueueSongs {
-                                    songs: vec![song],
-                                    mode: EnqueueMode::Append,
-                                })
-                                .await;
+                            self.send(DaemonRequest::EnqueueSongs {
+                                songs: vec![song],
+                                mode: EnqueueMode::Append,
+                            })
+                            .await;
                         }
                     }
                 } else if !state.client.playlists.songs.is_empty() {
@@ -191,13 +189,11 @@ impl App {
                     let _ = state;
                     drop(cs);
                     drop(ds);
-                    let _ = self
-                        .client
-                        .request(DaemonRequest::EnqueueSongs {
-                            songs,
-                            mode: EnqueueMode::Append,
-                        })
-                        .await;
+                    self.send(DaemonRequest::EnqueueSongs {
+                        songs,
+                        mode: EnqueueMode::Append,
+                    })
+                    .await;
                 }
             }
             Some(Action::PlayNext) => {
@@ -212,13 +208,11 @@ impl App {
                             drop(ds);
                             let mode =
                                 insert_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                            let _ = self
-                                .client
-                                .request(DaemonRequest::EnqueueSongs {
-                                    songs: vec![song],
-                                    mode,
-                                })
-                                .await;
+                            self.send(DaemonRequest::EnqueueSongs {
+                                songs: vec![song],
+                                mode,
+                            })
+                            .await;
                         }
                     }
                 }
@@ -251,7 +245,7 @@ impl App {
                 drop(cs);
                 drop(ds);
                 if let Some(id) = song_id {
-                    let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
+                    self.send(DaemonRequest::ToggleStarSong(id)).await;
                 }
                 return Ok(());
             }
@@ -380,10 +374,7 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self
-                    .client
-                    .request(DaemonRequest::RenamePlaylist { id, name })
-                    .await;
+                self.send(DaemonRequest::RenamePlaylist { id, name }).await;
                 return Ok(());
             }
             _ => {}
@@ -414,10 +405,7 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self
-                    .client
-                    .request(DaemonRequest::DeletePlaylist { id })
-                    .await;
+                self.send(DaemonRequest::DeletePlaylist { id }).await;
                 return Ok(());
             }
             KeyCode::Char('n' | 'N') | KeyCode::Esc => {
@@ -461,13 +449,11 @@ impl App {
                     cs.notify(format!("Added '{}' to {}", song.title, pname));
                     drop(cs);
                     drop(ds);
-                    let _ = self
-                        .client
-                        .request(DaemonRequest::AddSongToPlaylist {
-                            playlist_id,
-                            song_id: song.id,
-                        })
-                        .await;
+                    self.send(DaemonRequest::AddSongToPlaylist {
+                        playlist_id,
+                        song_id: song.id,
+                    })
+                    .await;
                     return Ok(());
                 }
             }

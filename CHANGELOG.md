@@ -19,6 +19,27 @@
 - **Collapsible Settings sections.** Enter on a heading opens or closes it.
   The cava settings moved to their own Visualizer section, closed at first.
 
+### Fixed
+
+- **`FERROSONIC_PASSWORD` no longer ends up in `config.toml`.** Any settings
+  save wrote it there as plain text. If you use the variable, check the file
+  for a `Password` line and remove it.
+
+- **A failed request no longer closes the app.** Pause, next, previous, volume
+  and the header buttons did that. Failures that were silent, such as a star,
+  a queue add or a library refresh, now show an error too.
+
+- **A setting whose save fails goes back to its old value**, on screen and in
+  the daemon. A server URL that is not valid no longer changes the config.
+
+- **Volume keys pressed in quick succession all count.** With a background
+  daemon, a fast second press could repeat the first step.
+
+- **`PasswordEval` commands that leave a background process** no longer hang the
+  start. A `PasswordFile` that ends in `.tmp` is now written safely.
+
+- **A cava that stops later clears its pane** instead of leaving frozen bars.
+
 ### Changed
 
 - **The visualizer can look different after this update** if you have a

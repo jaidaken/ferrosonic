@@ -148,10 +148,7 @@ impl App {
                         let _ = state;
                         drop(cs);
                         drop(ds);
-                        let _ = self
-                            .client
-                            .request(DaemonRequest::RemoveFromQueue(idx))
-                            .await;
+                        self.send(DaemonRequest::RemoveFromQueue(idx)).await;
                         return Ok(());
                     }
                 }
@@ -163,13 +160,11 @@ impl App {
                         let _ = state;
                         drop(cs);
                         drop(ds);
-                        let _ = self
-                            .client
-                            .request(DaemonRequest::MoveQueueItem {
-                                from: idx,
-                                to: idx + 1,
-                            })
-                            .await;
+                        self.send(DaemonRequest::MoveQueueItem {
+                            from: idx,
+                            to: idx + 1,
+                        })
+                        .await;
                         return Ok(());
                     }
                 }
@@ -181,13 +176,11 @@ impl App {
                         let _ = state;
                         drop(cs);
                         drop(ds);
-                        let _ = self
-                            .client
-                            .request(DaemonRequest::MoveQueueItem {
-                                from: idx,
-                                to: idx - 1,
-                            })
-                            .await;
+                        self.send(DaemonRequest::MoveQueueItem {
+                            from: idx,
+                            to: idx - 1,
+                        })
+                        .await;
                         return Ok(());
                     }
                 }
@@ -197,7 +190,7 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self.client.request(DaemonRequest::ShuffleQueue).await;
+                self.send(DaemonRequest::ShuffleQueue).await;
                 return Ok(());
             }
             Some(Action::SavePlaylist) => {
@@ -250,7 +243,7 @@ impl App {
                 drop(cs);
                 drop(ds);
                 if let Some(id) = song_id {
-                    let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
+                    self.send(DaemonRequest::ToggleStarSong(id)).await;
                 }
                 return Ok(());
             }

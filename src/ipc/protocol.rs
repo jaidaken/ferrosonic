@@ -251,6 +251,8 @@ pub enum PasswordStorage {
     PasswordFile,
     /// Provided by the configured `PasswordEval` command; not persisted here.
     PasswordEval,
+    /// Supplied by `FERROSONIC_PASSWORD`; not persisted.
+    Environment,
     /// No keychain available; written inline to the owner-only config file.
     Inline,
 }

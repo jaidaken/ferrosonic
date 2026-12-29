@@ -39,7 +39,7 @@ impl App {
                     let _ = state;
                     drop(cs);
                     drop(ds);
-                    let _ = self.client.request(request).await;
+                    self.send(request).await;
                 }
             } else {
                 let height = paging::pane_rows(
@@ -72,7 +72,7 @@ impl App {
                         let _ = state;
                         drop(cs);
                         drop(ds);
-                        let _ = self.client.request(opt.refresh_request()).await;
+                        self.send(opt.refresh_request()).await;
                     }
                 }
                 1 => {
@@ -101,7 +101,7 @@ impl App {
                         let _ = state;
                         drop(cs);
                         drop(ds);
-                        let _ = self.client.request(opt.refresh_request()).await;
+                        self.send(opt.refresh_request()).await;
                     }
                 }
                 1 => {
@@ -167,7 +167,7 @@ impl App {
                 drop(cs);
                 drop(ds);
                 if let Some(id) = song_id {
-                    let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
+                    self.send(DaemonRequest::ToggleStarSong(id)).await;
                 }
                 return Ok(());
             }

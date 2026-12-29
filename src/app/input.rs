@@ -1,6 +1,7 @@
 use crossterm::event::{self, Event, KeyCode};
 
 use crate::error::Error;
+use crate::ipc::protocol::IpcError;
 
 use super::keys::Action;
 use super::paging;
@@ -54,11 +55,16 @@ impl App {
             match key.code {
                 KeyCode::Char('y' | 'Y') => {
                     state.client.quit_prompt = false;
-                    state.client.request_quit();
                     let _ = state;
                     drop(cs);
                     drop(ds);
-                    let _ = self.client.request(DaemonRequest::Shutdown).await;
+                    let stopped = self.client.request(DaemonRequest::Shutdown).await;
+                    let mut cs = self.client_state.write().await;
+                    match stopped {
+                        // The daemon may close the socket before its reply arrives.
+                        Ok(_) | Err(IpcError::Disconnected) => cs.request_quit(),
+                        Err(e) => cs.notify_error(format!("Daemon not stopped: {e}")),
+                    }
                     return Ok(());
                 }
                 KeyCode::Char('n' | 'N') => {
@@ -110,10 +116,7 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self
-                    .client
-                    .request(DaemonRequest::SetSongRating { id, rating })
-                    .await;
+                self.send(DaemonRequest::SetSongRating { id, rating }).await;
                 return Ok(());
             }
         }
@@ -248,12 +251,7 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                return self
-                    .client
-                    .request(DaemonRequest::SetVolume(target))
-                    .await
-                    .map(|_| ())
-                    .map_err(Error::from);
+                return self.request_volume(target).await;
             }
             Some(Action::Next) => {
                 let _ = state;
@@ -290,7 +288,7 @@ impl App {
                 drop(cs);
                 drop(ds);
                 if let Some(id) = song_id {
-                    let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
+                    self.send(DaemonRequest::ToggleStarSong(id)).await;
                 }
                 return Ok(());
             }
@@ -310,7 +308,7 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self.client.request(DaemonRequest::ShuffleLibrary).await;
+                self.send(DaemonRequest::ShuffleLibrary).await;
                 return Ok(());
             }
             Some(Action::RandomAlbum) => {
@@ -318,20 +316,21 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self.client.request(DaemonRequest::PlayRandomAlbum).await;
+                self.send(DaemonRequest::PlayRandomAlbum).await;
                 return Ok(());
             }
             Some(Action::Repeat) => {
-                let new_mode = state.client.settings_state.repeat_mode.cycle();
+                let old_mode = state.client.settings_state.repeat_mode;
+                let new_mode = old_mode.cycle();
                 state.client.settings_state.repeat_mode = new_mode;
                 state.client.notify(format!("Repeat: {}", new_mode.label()));
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                let _ = self
-                    .client
-                    .request(DaemonRequest::SetRepeatMode(new_mode))
-                    .await;
+                if !self.send(DaemonRequest::SetRepeatMode(new_mode)).await {
+                    let mut cs = self.client_state.write().await;
+                    cs.settings_state.repeat_mode = old_mode;
+                }
                 return Ok(());
             }
             Some(Action::Refresh) => {
@@ -339,14 +338,9 @@ impl App {
                 let _ = state;
                 drop(cs);
                 drop(ds);
-                self.load_initial_data().await;
-                let ds = self.daemon_state.read().await;
-                let mut cs = self.client_state.write().await;
-                let state = AppState {
-                    daemon: &ds,
-                    client: &mut cs,
-                };
-                state.client.notify("Data refreshed");
+                if self.load_initial_data().await {
+                    self.client_state.write().await.notify("Data refreshed");
+                }
                 return Ok(());
             }
             _ => {}

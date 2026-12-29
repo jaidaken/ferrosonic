@@ -156,14 +156,7 @@ impl App {
                                 drop(cs);
                                 drop(ds);
 
-                                let albums_resp = self
-                                    .client
-                                    .request(DaemonRequest::LoadArtist(artist_id.clone()))
-                                    .await;
-                                let albums = match albums_resp {
-                                    Ok(crate::ipc::DaemonResponse::ArtistAlbums(a)) => a,
-                                    _ => Vec::new(),
-                                };
+                                let albums = self.load_artist_albums(&artist_id).await;
                                 if !albums.is_empty() {
                                     let mut artists_songs: Vec<_> = Vec::new();
                                     for album in albums {
@@ -371,13 +364,11 @@ impl App {
                                             "Playing album: {album_name} ({count} songs)"
                                         ));
                                     }
-                                    let _ = self
-                                        .client
-                                        .request(DaemonRequest::EnqueueSongs {
-                                            songs,
-                                            mode: EnqueueMode::Replace { play_from: Some(0) },
-                                        })
-                                        .await;
+                                    self.send(DaemonRequest::EnqueueSongs {
+                                        songs,
+                                        mode: EnqueueMode::Replace { play_from: Some(0) },
+                                    })
+                                    .await;
                                     return Ok(());
                                 }
                                 TreeItem::Song { song } => {
@@ -395,13 +386,11 @@ impl App {
                                         };
                                         state.client.notify(format!("Playing: {title}"));
                                     }
-                                    let _ = self
-                                        .client
-                                        .request(DaemonRequest::EnqueueSongs {
-                                            songs: vec![song],
-                                            mode: EnqueueMode::Replace { play_from: Some(0) },
-                                        })
-                                        .await;
+                                    self.send(DaemonRequest::EnqueueSongs {
+                                        songs: vec![song],
+                                        mode: EnqueueMode::Replace { play_from: Some(0) },
+                                    })
+                                    .await;
                                     return Ok(());
                                 }
                                 TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => {}
@@ -417,13 +406,11 @@ impl App {
                         let _ = state;
                         drop(cs);
                         drop(ds);
-                        let _ = self
-                            .client
-                            .request(DaemonRequest::EnqueueSongs {
-                                songs,
-                                mode: EnqueueMode::PlayPicked(idx),
-                            })
-                            .await;
+                        self.send(DaemonRequest::EnqueueSongs {
+                            songs,
+                            mode: EnqueueMode::PlayPicked(idx),
+                        })
+                        .await;
                         return Ok(());
                     }
                 }
@@ -440,13 +427,11 @@ impl App {
                             let _ = state;
                             drop(cs);
                             drop(ds);
-                            let _ = self
-                                .client
-                                .request(DaemonRequest::EnqueueSongs {
-                                    songs: vec![song],
-                                    mode: EnqueueMode::Append,
-                                })
-                                .await;
+                            self.send(DaemonRequest::EnqueueSongs {
+                                songs: vec![song],
+                                mode: EnqueueMode::Append,
+                            })
+                            .await;
                         }
                     }
                 } else if state.client.artists.focus == 0
@@ -471,13 +456,11 @@ impl App {
                                     };
                                     state.client.notify(format!("Added {count} songs to queue"));
                                 }
-                                let _ = self
-                                    .client
-                                    .request(DaemonRequest::EnqueueSongs {
-                                        songs,
-                                        mode: EnqueueMode::Append,
-                                    })
-                                    .await;
+                                self.send(DaemonRequest::EnqueueSongs {
+                                    songs,
+                                    mode: EnqueueMode::Append,
+                                })
+                                .await;
                             }
                             return Ok(());
                         }
@@ -489,13 +472,11 @@ impl App {
                     let _ = state;
                     drop(cs);
                     drop(ds);
-                    let _ = self
-                        .client
-                        .request(DaemonRequest::EnqueueSongs {
-                            songs,
-                            mode: EnqueueMode::Append,
-                        })
-                        .await;
+                    self.send(DaemonRequest::EnqueueSongs {
+                        songs,
+                        mode: EnqueueMode::Append,
+                    })
+                    .await;
                 }
             }
             Some(Action::PlayNext) => {
@@ -510,13 +491,11 @@ impl App {
                             drop(ds);
                             let mode =
                                 cur_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                            let _ = self
-                                .client
-                                .request(DaemonRequest::EnqueueSongs {
-                                    songs: vec![song],
-                                    mode,
-                                })
-                                .await;
+                            self.send(DaemonRequest::EnqueueSongs {
+                                songs: vec![song],
+                                mode,
+                            })
+                            .await;
                         }
                     }
                 } else if state.client.artists.focus == 0
@@ -543,10 +522,7 @@ impl App {
                                 }
                                 let mode =
                                     cur_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                                let _ = self
-                                    .client
-                                    .request(DaemonRequest::EnqueueSongs { songs, mode })
-                                    .await;
+                                self.send(DaemonRequest::EnqueueSongs { songs, mode }).await;
                             }
                             return Ok(());
                         }
@@ -559,10 +535,7 @@ impl App {
                     drop(cs);
                     drop(ds);
                     let mode = cur_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                    let _ = self
-                        .client
-                        .request(DaemonRequest::EnqueueSongs { songs, mode })
-                        .await;
+                    self.send(DaemonRequest::EnqueueSongs { songs, mode }).await;
                 }
             }
             Some(Action::StarSelected) if state.client.artists.focus == 1 => {
@@ -575,7 +548,7 @@ impl App {
                 drop(cs);
                 drop(ds);
                 if let Some(id) = song_id {
-                    let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
+                    self.send(DaemonRequest::ToggleStarSong(id)).await;
                 }
                 return Ok(());
             }
@@ -609,7 +582,7 @@ impl App {
                 drop(cs);
                 drop(ds);
                 if let Some(id) = song_id {
-                    let _ = self.client.request(DaemonRequest::ToggleStarSong(id)).await;
+                    self.send(DaemonRequest::ToggleStarSong(id)).await;
                 }
                 return Ok(());
             }
@@ -778,10 +751,7 @@ impl App {
         let _ = state;
         drop(cs);
         drop(ds);
-        let _ = self
-            .client
-            .request(DaemonRequest::SetMusicFolder(next))
-            .await;
+        self.send(DaemonRequest::SetMusicFolder(next)).await;
         Ok(())
     }
 
@@ -852,13 +822,11 @@ impl App {
                     cs.notify(format!("Playing album: {} ({} songs)", name, songs.len()));
                     songs
                 };
-                let _ = self
-                    .client
-                    .request(DaemonRequest::EnqueueSongs {
-                        songs,
-                        mode: EnqueueMode::Replace { play_from: Some(0) },
-                    })
-                    .await;
+                self.send(DaemonRequest::EnqueueSongs {
+                    songs,
+                    mode: EnqueueMode::Replace { play_from: Some(0) },
+                })
+                .await;
             }
             Some(Action::FocusNext | Action::FocusRight) => {
                 let mut cs = self.client_state.write().await;
@@ -996,14 +964,7 @@ impl App {
             TreeItem::Song { song } => vec![song.clone()],
             TreeItem::Album { album } => self.load_album(&album.id).await,
             TreeItem::Artist { artist, .. } => {
-                let albums_resp = self
-                    .client
-                    .request(DaemonRequest::LoadArtist(artist.id.clone()))
-                    .await;
-                let albums = match albums_resp {
-                    Ok(crate::ipc::DaemonResponse::ArtistAlbums(a)) => a,
-                    _ => Vec::new(),
-                };
+                let albums = self.load_artist_albums(&artist.id).await;
                 let mut all = Vec::new();
                 for album in albums {
                     all.extend(self.load_album(&album.id).await);

@@ -182,8 +182,8 @@ async fn minus_and_plus_step_volume_by_one_percent() {
         .collect();
     assert_eq!(
         vols,
-        vec![49, 51, 51, 51],
-        "each press is ±1 from the config volume: {reqs:?}"
+        vec![49, 50, 51, 52],
+        "each press is ±1 from the last volume: {reqs:?}"
     );
 }
 
@@ -208,7 +208,7 @@ async fn brackets_step_volume_by_five_percent() {
             _ => None,
         })
         .collect();
-    assert_eq!(vols, vec![45, 55], "{reqs:?}");
+    assert_eq!(vols, vec![45, 50], "{reqs:?}");
 }
 
 #[tokio::test]

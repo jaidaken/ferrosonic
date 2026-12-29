@@ -225,6 +225,9 @@ fn server_save_status(resp: &crate::ipc::DaemonResponse) -> String {
         DaemonResponse::ServerConfigSaved(PasswordStorage::PasswordEval) => {
             "Connected successfully! Password supplied by your PasswordEval command.".to_string()
         }
+        DaemonResponse::ServerConfigSaved(PasswordStorage::Environment) => {
+            "Connected successfully! Password supplied by FERROSONIC_PASSWORD.".to_string()
+        }
         DaemonResponse::ServerConfigSaved(PasswordStorage::Inline) => {
             "Connected! No OS keychain found; password saved to the config file (owner-only)."
                 .to_string()

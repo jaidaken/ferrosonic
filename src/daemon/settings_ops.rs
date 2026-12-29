@@ -4,12 +4,43 @@ use std::sync::Arc;
 
 use tracing::{error, warn};
 
+use crate::config::Config;
 use crate::daemon::core::DaemonCore;
 use crate::error::Error;
 use crate::ipc::protocol::{DaemonEvent, PasswordStorage};
 use crate::subsonic::SubsonicClient;
 
+/// Undo a keychain write whose config save failed.
+fn restore_keychain(old: &Config, base_url: &str, username: &str, key_changed: bool) {
+    let undone = if key_changed || !old.password_keyring {
+        crate::secret_store::delete(base_url, username)
+    } else if old.env_shadowed_password.is_some() {
+        // The previous entry was never read, so it cannot be put back.
+        warn!("The keychain now holds the new password, but the config was not saved");
+        return;
+    } else {
+        crate::secret_store::store(base_url, username, &old.password)
+    };
+    if let Err(e) = undone {
+        warn!("Could not undo the keychain change: {e}");
+    }
+}
+
 impl DaemonCore {
+    /// Change the config and save it. A failed save leaves the running config as it was.
+    pub(super) async fn commit_config(
+        &self,
+        change: impl FnOnce(&mut Config) + Send,
+    ) -> Result<(), Error> {
+        let mut state = self.state.write().await;
+        let mut next = state.config.clone();
+        change(&mut next);
+        next.save_default().map_err(Error::Config)?;
+        state.config = next;
+        drop(state);
+        Ok(())
+    }
+
     /// Persist new credentials, swap in a fresh Subsonic client, refresh the
     /// library. The password is stored in priority: an existing `PasswordEval`
     /// or `PasswordFile` is honored, otherwise the OS keychain, falling back to
@@ -24,61 +55,72 @@ impl DaemonCore {
         username: &str,
         password: &crate::secret::Secret,
     ) -> Result<PasswordStorage, Error> {
+        // Built first: a URL the client rejects must not reach the config.
+        let mut new_client =
+            SubsonicClient::new(base_url, username, password).map_err(Error::Subsonic)?;
+
+        let _apply = self.apply_lock.lock().await;
         let mut state = self.state.write().await;
-        let old_url = std::mem::replace(&mut state.config.base_url, base_url.to_string());
-        let old_user = std::mem::replace(&mut state.config.username, username.to_string());
-        let had_keyring = state.config.password_keyring;
-        let music_folder_id = state.config.music_folder_id;
-        let pf_opt = state.config.password_file.clone().filter(|s| !s.is_empty());
-        let storage = if state.config.password_eval.is_some() {
+        let old = state.config.clone();
+        let key_changed = old.base_url != base_url || old.username != username;
+        let mut next = old.clone();
+        next.base_url = base_url.to_string();
+        next.username = username.to_string();
+        next.password_keyring = false;
+        // The typed password replaces the inline one; only the external stores below blank it.
+        next.env_shadowed_password = None;
+        next.password = crate::secret::Secret::new();
+        let pf_opt = old.password_file.clone().filter(|s| !s.is_empty());
+        let storage = if old.env_shadowed_password.is_some() && *password == old.password {
+            // Only the URL or user changed: the environment still owns the password.
+            next.env_shadowed_password
+                .clone_from(&old.env_shadowed_password);
+            next.password_keyring = old.password_keyring;
+            PasswordStorage::Environment
+        } else if old.password_eval.is_some() {
             // The command owns the secret; never persist the typed password.
-            state.config.password_keyring = false;
-            state.config.password = crate::secret::Secret::new();
-            state.config.save_default().map_err(Error::Config)?;
-            state.config.password = password.clone();
             PasswordStorage::PasswordEval
         } else if let Some(pf) = pf_opt.as_deref() {
             if let Err(e) = crate::config::write_password_file_atomic(pf, password) {
                 error!("Failed to write password to {}: {}", pf, e);
                 return Err(Error::Io(e));
             }
-            state.config.password_keyring = false;
-            state.config.password = crate::secret::Secret::new();
-            state.config.save_default().map_err(Error::Config)?;
-            state.config.password = password.clone();
             PasswordStorage::PasswordFile
         } else {
             match crate::secret_store::store(base_url, username, password) {
                 Ok(()) => {
-                    state.config.password_keyring = true;
-                    state.config.password = crate::secret::Secret::new();
-                    state.config.save_default().map_err(Error::Config)?;
-                    state.config.password = password.clone();
+                    next.password_keyring = true;
                     PasswordStorage::Keyring
                 }
                 Err(e) => {
                     warn!("OS keychain unavailable ({e}); writing the password inline to the owner-only config file");
-                    state.config.password_keyring = false;
-                    state.config.password = password.clone();
-                    state.config.save_default().map_err(Error::Config)?;
+                    next.password = password.clone();
                     PasswordStorage::Inline
                 }
             }
         };
+        if let Err(e) = next.save_default() {
+            if storage == PasswordStorage::Keyring {
+                restore_keychain(&old, base_url, username, key_changed);
+            }
+            return Err(Error::Config(e));
+        }
+        next.password = password.clone();
+        state.config = next;
         drop(state);
 
         // Outside the state lock so keychain IO never blocks readers: drop an
         // orphaned entry when the credential left the keychain or its key changed.
-        let key_changed = old_url != base_url || old_user != username;
-        if had_keyring && (storage != PasswordStorage::Keyring || key_changed) {
-            if let Err(e) = crate::secret_store::delete(&old_url, &old_user) {
+        if old.password_keyring
+            && storage != PasswordStorage::Environment
+            && (storage != PasswordStorage::Keyring || key_changed)
+        {
+            if let Err(e) = crate::secret_store::delete(&old.base_url, &old.username) {
                 warn!("Could not remove the previous keychain entry: {e}");
             }
         }
 
-        let mut new_client =
-            SubsonicClient::new(base_url, username, password).map_err(Error::Subsonic)?;
-        new_client.set_music_folder(music_folder_id);
+        new_client.set_music_folder(old.music_folder_id);
         {
             // R4: bump gen before installing client, both under subsonic write so refreshes serialize.
             let mut slot = self.subsonic.write().await;
@@ -100,11 +142,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_scrobble(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.scrobble = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.scrobble = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -114,11 +152,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_notifications(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.notifications = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.notifications = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -128,11 +162,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config fails.
     pub async fn set_queue_filter_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.queue_filter_enabled = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.queue_filter_enabled = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -158,11 +188,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_theme(self: &Arc<Self>, name: &str) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.theme = name.to_string();
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.theme = name.to_string()).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -172,11 +198,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_cava_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.cava = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.cava = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -186,11 +208,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_daemon_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.daemon = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.daemon = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -200,11 +218,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_auto_continue(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.auto_continue = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.auto_continue = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -217,12 +231,8 @@ impl DaemonCore {
         self: &Arc<Self>,
         mode: crate::config::RepeatMode,
     ) -> Result<(), Error> {
-        let cur_pos = {
-            let mut state = self.state.write().await;
-            state.config.repeat_mode = mode;
-            state.config.save_default().map_err(Error::Config)?;
-            state.queue_position
-        };
+        self.commit_config(|c| c.repeat_mode = mode).await?;
+        let cur_pos = self.state.read().await.queue_position;
         self.emit(DaemonEvent::RepeatModeChanged(mode));
         self.emit_config_changed().await;
         if let Some(pos) = cur_pos {
@@ -236,11 +246,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_cover_art_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.cover_art = on;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.cover_art = on).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -251,11 +257,7 @@ impl DaemonCore {
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_cover_art_size(self: &Arc<Self>, size: u8) -> Result<(), Error> {
         let clamped = size.clamp(8, 24);
-        {
-            let mut state = self.state.write().await;
-            state.config.cover_art_size = clamped;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.cover_art_size = clamped).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -271,12 +273,12 @@ impl DaemonCore {
         preamp_db: i8,
     ) -> Result<(), Error> {
         let preamp = crate::config::clamp_replay_gain_preamp(preamp_db);
-        {
-            let mut state = self.state.write().await;
-            state.config.replay_gain = mode;
-            state.config.replay_gain_preamp = preamp;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        let _apply = self.apply_lock.lock().await;
+        self.commit_config(|c| {
+            c.replay_gain = mode;
+            c.replay_gain_preamp = preamp;
+        })
+        .await?;
         if let Err(e) = self.mpv.lock().await.set_replay_gain(mode, preamp).await {
             warn!("Could not apply ReplayGain to mpv: {e}");
         }
@@ -293,11 +295,7 @@ impl DaemonCore {
         view: crate::cava_view::CavaView,
     ) -> Result<(), Error> {
         let view = view.clamped();
-        {
-            let mut state = self.state.write().await;
-            state.config.cava_overrides = view;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.cava_overrides = view).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -308,11 +306,7 @@ impl DaemonCore {
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_cava_size(self: &Arc<Self>, size: u8) -> Result<(), Error> {
         let clamped = size.clamp(10, 80);
-        {
-            let mut state = self.state.write().await;
-            state.config.cava_size = clamped;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| c.cava_size = clamped).await?;
         self.emit_config_changed().await;
         Ok(())
     }

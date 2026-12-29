@@ -46,7 +46,8 @@ impl Widget for CavaWidget<'_> {
         }
 
         let view = self.view.map(|(v, _)| v);
-        let axes = view.is_some_and(|v| v.axes);
+        // Too narrow for the gutter: the labels would spill into the next pane.
+        let axes = view.is_some_and(|v| v.axes) && area.width > LEVEL_GUTTER;
         let gutter = if axes { LEVEL_GUTTER } else { 0 };
         let plot_w = area.width.saturating_sub(gutter);
         let bar_rows = area.height.saturating_sub(u16::from(axes));

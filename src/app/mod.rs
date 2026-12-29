@@ -321,8 +321,66 @@ impl App {
             .await
         {
             Ok(crate::ipc::DaemonResponse::AlbumSongs(songs)) => songs,
-            _ => Vec::new(),
+            other => self.report_load_failure("album", other).await,
         }
+    }
+
+    pub(crate) async fn load_artist_albums(
+        &self,
+        artist_id: &str,
+    ) -> Vec<crate::subsonic::models::Album> {
+        match self
+            .client
+            .request(DaemonRequest::LoadArtist(artist_id.to_string()))
+            .await
+        {
+            Ok(crate::ipc::DaemonResponse::ArtistAlbums(albums)) => albums,
+            other => self.report_load_failure("artist", other).await,
+        }
+    }
+
+    /// Say why a list stays empty, so a failed load does not look like an empty one.
+    async fn report_load_failure<T>(
+        &self,
+        what: &str,
+        reply: Result<crate::ipc::DaemonResponse, crate::ipc::protocol::IpcError>,
+    ) -> Vec<T> {
+        let why = match reply {
+            Ok(_) => "unexpected reply".to_string(),
+            Err(e) => e.to_string(),
+        };
+        warn!("Could not load {what}: {why}");
+        self.client_state
+            .write()
+            .await
+            .notify_error(format!("Could not load {what}: {why}"));
+        Vec::new()
+    }
+
+    /// Send `req`; a failure becomes an error notification. Returns whether it succeeded.
+    pub(crate) async fn send(&self, req: DaemonRequest) -> bool {
+        match self.client.request(req).await {
+            Ok(_) => true,
+            Err(e) => {
+                self.report_failure(&e).await;
+                false
+            }
+        }
+    }
+
+    async fn report_failure(&self, e: &(dyn std::error::Error + Sync)) {
+        warn!("Daemon request failed: {e}");
+        self.client_state.write().await.notify_error(e.to_string());
+    }
+
+    /// Set the volume and mirror it at once, so a key pressed before
+    /// `VolumeChanged` arrives steps from the new value.
+    pub(crate) async fn request_volume(&self, percent: i32) -> Result<(), Error> {
+        self.client
+            .request(DaemonRequest::SetVolume(percent))
+            .await?;
+        self.daemon_state.write().await.config.volume = crate::num::u8_sat(percent);
+        Ok(())
     }
 
     pub(crate) async fn load_playlist(
@@ -335,7 +393,7 @@ impl App {
             .await
         {
             Ok(crate::ipc::DaemonResponse::PlaylistSongs(songs)) => songs,
-            _ => Vec::new(),
+            other => self.report_load_failure("playlist", other).await,
         }
     }
 
@@ -441,15 +499,21 @@ impl App {
         });
     }
 
-    /// Request a snapshot plus initial library refreshes from the daemon.
-    pub async fn load_initial_data(&mut self) {
+    /// Refresh the library lists from the daemon. Returns whether every refresh succeeded.
+    pub async fn load_initial_data(&mut self) -> bool {
         {
             let mut cs = self.client_state.write().await;
             cs.songs.selected_option = Some(SongOption::Starred);
         }
-        let _ = self.client.request(DaemonRequest::RefreshStarred).await;
-        let _ = self.client.request(DaemonRequest::RefreshArtists).await;
-        let _ = self.client.request(DaemonRequest::RefreshPlaylists).await;
+        let mut ok = true;
+        for req in [
+            DaemonRequest::RefreshStarred,
+            DaemonRequest::RefreshArtists,
+            DaemonRequest::RefreshPlaylists,
+        ] {
+            ok &= self.send(req).await;
+        }
+        ok
     }
 
     async fn event_loop(
@@ -492,7 +556,10 @@ impl App {
             };
             if let Some(ev) = next {
                 let resized = matches!(ev, crossterm::event::Event::Resize(_, _));
-                self.handle_event(ev).await?;
+                // One failed request must not end the session.
+                if let Err(e) = self.handle_event(ev).await {
+                    self.report_failure(&e).await;
+                }
                 if resized {
                     clear_screen(terminal).map_err(UiError::render)?;
                 }

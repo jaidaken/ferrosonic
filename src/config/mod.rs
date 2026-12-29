@@ -8,7 +8,7 @@ use std::path::Path;
 use tracing::{debug, info, warn};
 
 use crate::error::ConfigError;
-use crate::io_util::{atomic_write_bytes_private, fsync_parent_dir};
+use crate::io_util::atomic_write_bytes_private;
 use crate::secret::{serialize_revealed, Secret};
 
 /// All top-level TOML keys we expect. Anything not in this list is
@@ -103,6 +103,11 @@ pub struct Config {
     /// Resolved at load-time from env, `PasswordEval`, `PasswordFile`, then this inline value. Secret masks Debug + Serialize so accidental log/wire paths emit "***"; `save_to_file` routes through `ConfigOnDisk` which writes the real value.
     #[serde(rename = "Password", default)]
     pub password: Secret,
+
+    /// Inline password from the file while `FERROSONIC_PASSWORD` overrides it:
+    /// `Some` means `password` came from the environment and must never be saved.
+    #[serde(skip)]
+    pub env_shadowed_password: Option<Secret>,
 
     /// Path of a file holding the password; takes priority over the inline value.
     #[serde(
@@ -310,13 +315,17 @@ impl Config {
         // The secret lives outside the file when a PasswordFile, PasswordEval,
         // or the OS keychain holds it; do not write the plaintext back inline.
         let secret_external = pw_file_set || self.password_eval.is_some() || self.password_keyring;
+        let inline = self
+            .env_shadowed_password
+            .as_ref()
+            .unwrap_or(&self.password);
         ConfigOnDisk {
             base_url: &self.base_url,
             username: &self.username,
-            password: if secret_external || self.password.is_empty() {
+            password: if secret_external || inline.is_empty() {
                 None
             } else {
-                Some(RevealedSecret(&self.password))
+                Some(RevealedSecret(inline))
             },
             password_file: self.password_file.as_deref(),
             password_eval: self.password_eval.as_ref(),
@@ -538,6 +547,7 @@ impl Default for Config {
             base_url: String::new(),
             username: String::new(),
             password: Secret::new(),
+            env_shadowed_password: None,
             password_file: None,
             theme: String::new(),
             cava: false,
@@ -722,7 +732,8 @@ impl Config {
         if let Ok(env) = std::env::var("FERROSONIC_PASSWORD") {
             if !env.is_empty() {
                 debug!("Using password from FERROSONIC_PASSWORD env var");
-                self.password = Secret::from_string(env);
+                let inline = std::mem::replace(&mut self.password, Secret::from_string(env));
+                self.env_shadowed_password = Some(inline);
                 return;
             }
         }
@@ -931,11 +942,43 @@ fn run_password_eval(eval: &PasswordEval) -> Result<String, String> {
     run_password_eval_timeout(eval, std::time::Duration::from_secs(30))
 }
 
+/// Read `pipe` to its end on a thread, passing on each chunk as it arrives.
+fn drain_pipe<R: std::io::Read + Send + 'static>(
+    mut pipe: R,
+) -> std::sync::mpsc::Receiver<zeroize::Zeroizing<Vec<u8>>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = zeroize::Zeroizing::new([0u8; 4096]);
+        while let Ok(n @ 1..) = pipe.read(&mut buf[..]) {
+            if tx.send(zeroize::Zeroizing::new(buf[..n].to_vec())).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// Gather what an exited command wrote. A background process it left behind can
+/// hold the pipe open for good, so a quiet pipe counts as finished.
+fn collect_pipe(
+    rx: &std::sync::mpsc::Receiver<zeroize::Zeroizing<Vec<u8>>>,
+    deadline: std::time::Instant,
+) -> Vec<u8> {
+    const QUIET: std::time::Duration = std::time::Duration::from_millis(500);
+    let mut out = Vec::new();
+    while let Ok(chunk) = rx.recv_timeout(QUIET) {
+        out.extend_from_slice(&chunk);
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    out
+}
+
 fn run_password_eval_timeout(
     eval: &PasswordEval,
     timeout: std::time::Duration,
 ) -> Result<String, String> {
-    use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use zeroize::Zeroize;
@@ -972,21 +1015,13 @@ fn run_password_eval_timeout(
         .spawn()
         .map_err(|e| format!("PasswordEval failed to start: {e}"))?;
     let pid: libc::pid_t = crate::num::i32_sat(child.id());
-    let mut stdout = child.stdout.take().ok_or("PasswordEval: no stdout pipe")?;
-    let mut stderr = child.stderr.take().ok_or("PasswordEval: no stderr pipe")?;
+    let stdout = child.stdout.take().ok_or("PasswordEval: no stdout pipe")?;
+    let stderr = child.stderr.take().ok_or("PasswordEval: no stderr pipe")?;
 
     // Drain both pipes in threads so a child writing past the pipe buffer cannot
     // deadlock against the timeout wait.
-    let out_h = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let err_h = std::thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = stderr.read_to_string(&mut buf);
-        buf
-    });
+    let out_rx = drain_pipe(stdout);
+    let err_rx = drain_pipe(stderr);
 
     // This thread is the sole owner and reaper of `child`, so a timeout kill
     // always targets the still-live child's process group (no reused-PID race).
@@ -1009,8 +1044,9 @@ fn run_password_eval_timeout(
         }
     };
 
-    let mut out_bytes = out_h.join().unwrap_or_default();
-    let stderr_text = err_h.join().unwrap_or_default();
+    let mut out_bytes = collect_pipe(&out_rx, deadline);
+    let err_bytes = collect_pipe(&err_rx, deadline);
+    let stderr_text = String::from_utf8_lossy(&err_bytes);
     if !status.success() {
         out_bytes.zeroize();
         let code = status
@@ -1035,30 +1071,10 @@ fn run_password_eval_timeout(
 /// # Errors
 /// Returns an [`std::io::Error`] if the directory, write, or rename fails.
 pub fn write_password_file_atomic(path: &str, password: &Secret) -> std::io::Result<()> {
-    use std::io::Write;
     let expanded = Config::expand_tilde(path);
-    let p = Path::new(&expanded);
-    if let Some(parent) = p.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    let tmp = p.with_extension("tmp");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(&tmp)?;
-    f.write_all(password.reveal_bytes())?;
-    f.write_all(b"\n")?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, p)?;
-    fsync_parent_dir(p);
-    Ok(())
+    let mut body = zeroize::Zeroizing::new(password.reveal_bytes().to_vec());
+    body.push(b'\n');
+    atomic_write_bytes_private(Path::new(&expanded), &body)
 }
 
 #[cfg(test)]
@@ -1365,6 +1381,15 @@ Password = "testpass"
             c.cava_overrides
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_background_process_left_by_the_password_command_does_not_block() {
+        let start = std::time::Instant::now();
+        let eval = PasswordEval::Shell("sleep 20 & echo pw".into());
+        let got = run_password_eval_timeout(&eval, std::time::Duration::from_secs(10));
+        assert_eq!(got.as_deref(), Ok("pw"));
+        assert!(start.elapsed() < std::time::Duration::from_secs(8));
     }
 
     #[test]

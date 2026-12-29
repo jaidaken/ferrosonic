@@ -64,6 +64,12 @@ impl FileSystem for RealFs {
         #[cfg(not(unix))]
         let _ = mode;
         let mut f = opts.open(path)?;
+        // open() applies the mode only to a new file, not to a leftover temp file.
+        #[cfg(unix)]
+        if let Some(m) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(m))?;
+        }
         f.write_all(body)?;
         f.sync_all()?;
         Ok(())
@@ -195,6 +201,20 @@ mod atomic_write_bytes_smoke {
         let p = dir.path().join("x.toml");
         atomic_write_bytes(&p, b"hello").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "hello");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn private_write_tightens_a_leftover_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let p = dir.path().join("pw.tmp");
+        let leftover = dir.path().join("pw.tmp.tmp");
+        atomic_write_bytes(&leftover, b"old").unwrap();
+        std::fs::set_permissions(&leftover, std::fs::Permissions::from_mode(0o644)).unwrap();
+        atomic_write_bytes_private(&p, b"secret").unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "got {mode:o}");
     }
 
     #[test]

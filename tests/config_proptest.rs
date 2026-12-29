@@ -98,6 +98,7 @@ fn arb_config() -> impl Strategy<Value = Config> {
                 base_url,
                 username,
                 password: password.into(),
+                env_shadowed_password: None,
                 password_file: None,
                 password_eval: None,
                 password_keyring: false,

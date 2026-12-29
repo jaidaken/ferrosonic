@@ -220,14 +220,11 @@ impl DaemonCore {
         id: Option<i64>,
         user_chosen: bool,
     ) -> Result<(), Error> {
-        {
-            let mut state = self.state.write().await;
-            state.config.music_folder_id = id;
-            if user_chosen {
-                state.config.music_folder_chosen = true;
-            }
-            state.config.save_default().map_err(Error::Config)?;
-        }
+        self.commit_config(|c| {
+            c.music_folder_id = id;
+            c.music_folder_chosen |= user_chosen;
+        })
+        .await?;
         {
             // Bump gen under the subsonic lock so any refresh in flight with the
             // previous folder is discarded by its config_gen_changed guard.

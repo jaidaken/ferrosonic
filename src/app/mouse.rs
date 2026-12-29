@@ -118,12 +118,7 @@ impl App {
                     if bar_width > 0 && rel_x >= bar_start && rel_x < bar_start + bar_width {
                         let fraction = f64::from(rel_x - bar_start) / f64::from(bar_width);
                         let seek_pos = fraction * duration;
-                        let _ = self
-                            .client
-                            .request(DaemonRequest::Seek(seek_pos))
-                            .await
-                            .map(|_| ())
-                            .map_err(Error::from);
+                        self.send(DaemonRequest::Seek(seek_pos)).await;
                     }
                 }
             }
@@ -196,7 +191,7 @@ impl App {
                     }
                 }
                 if !already {
-                    let _ = self.client.request(option.refresh_request()).await;
+                    self.send(option.refresh_request()).await;
                 }
             }
             return Ok(());

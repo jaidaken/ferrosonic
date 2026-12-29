@@ -595,13 +595,14 @@ impl DaemonCore {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let vol = vol.clamp(0, 100) as u8;
         let _ = self.mpv.lock().await.set_volume(i32::from(vol)).await;
-        {
+        // mpv already plays at this volume, so it stands even when the save fails.
+        let saved = {
             let mut state = self.state.write().await;
             state.config.volume = vol;
-            state.config.save_default().map_err(Error::Config)?;
-        }
+            state.config.save_default().map_err(Error::Config)
+        };
         self.emit(DaemonEvent::VolumeChanged(vol));
-        Ok(())
+        saved
     }
 
     /// Push the configured `Volume` into a freshly started mpv, which

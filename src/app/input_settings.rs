@@ -5,7 +5,7 @@ use crate::error::Error;
 use super::keys::Action;
 use super::paging;
 use super::settings_rows::{SettingsField, SettingsRow};
-use super::{App, AppState, DaemonRequest, Page, SettingsState};
+use super::{App, DaemonRequest, Page, SettingsState};
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -13,7 +13,7 @@ impl App {
     // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
     #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn handle_settings_key(&mut self, key: event::KeyEvent) -> Result<(), Error> {
-        let mut change: Option<SettingsField> = None;
+        let mut change = None;
         // Read per key press: the file can change while the visualiser is off.
         let cava_user = self.load_cava_user();
 
@@ -50,13 +50,15 @@ impl App {
                             let open = step > 0 && cs.settings_state.closed.contains(&section);
                             cs.settings_state.set_open(section, open);
                         }
-                        SettingsRow::Field(field)
-                            if (cava_ok || !field.needs_cava())
-                                && adjust_setting(&mut cs.settings_state, field, step) =>
-                        {
-                            change = Some(field);
-                            let msg = change_message(&cs.settings_state, field);
-                            cs.notify(msg);
+                        SettingsRow::Field(field) if cava_ok || !field.needs_cava() => {
+                            let before = cs.settings_state.clone();
+                            if adjust_setting(&mut cs.settings_state, field, step) {
+                                let msg = change_message(&cs.settings_state, field);
+                                cs.notify(msg);
+                                let req = save_request(&cs.settings_state, field);
+                                let cava_enabled = cs.settings_state.cava_enabled;
+                                change = Some((field, before, req, cava_enabled));
+                            }
                         }
                         SettingsRow::Field(_) => {}
                     }
@@ -65,80 +67,14 @@ impl App {
             }
         }
 
-        let Some(change) = change else {
+        let Some((change, before, req, cava_enabled)) = change else {
             return Ok(());
         };
 
-        let (
-            theme_name,
-            cava_enabled,
-            cava_size,
-            cava_view,
-            cover_art,
-            cover_art_size,
-            repeat_mode,
-            auto_continue,
-            scrobble,
-            replay_gain,
-            replay_gain_preamp,
-            daemon_enabled,
-            notifications,
-            queue_filter,
-        ) = {
-            let ds = self.daemon_state.read().await;
-            let mut cs = self.client_state.write().await;
-            let state = AppState {
-                daemon: &ds,
-                client: &mut cs,
-            };
-            let s = &state.client.settings_state;
-            (
-                s.theme_name().to_string(),
-                s.cava_enabled,
-                s.cava_size,
-                s.cava_view,
-                s.cover_art,
-                s.cover_art_size,
-                s.repeat_mode,
-                s.auto_continue,
-                s.scrobble,
-                s.replay_gain,
-                s.replay_gain_preamp,
-                s.daemon_enabled,
-                s.notifications,
-                s.queue_filter,
-            )
-        };
-        let req = match change {
-            SettingsField::Theme => DaemonRequest::SetTheme(theme_name),
-            SettingsField::Cava => DaemonRequest::SetCavaEnabled(cava_enabled),
-            SettingsField::CavaSize => DaemonRequest::SetCavaSize(cava_size),
-            SettingsField::CavaAxes | SettingsField::CavaColors | SettingsField::CavaOption(_) => {
-                DaemonRequest::SetCavaView(cava_view)
-            }
-            SettingsField::CoverArt => DaemonRequest::SetCoverArtEnabled(cover_art),
-            SettingsField::CoverArtSize => DaemonRequest::SetCoverArtSize(cover_art_size),
-            SettingsField::Repeat => DaemonRequest::SetRepeatMode(repeat_mode),
-            SettingsField::AutoContinue => DaemonRequest::SetAutoContinue(auto_continue),
-            SettingsField::Scrobble => DaemonRequest::SetScrobble(scrobble),
-            SettingsField::ReplayGain | SettingsField::ReplayGainPreamp => {
-                DaemonRequest::SetReplayGain {
-                    mode: replay_gain,
-                    preamp_db: replay_gain_preamp,
-                }
-            }
-            SettingsField::Daemon => DaemonRequest::SetDaemonEnabled(daemon_enabled),
-            SettingsField::Notifications => DaemonRequest::SetNotifications(notifications),
-            SettingsField::QueueFilter => DaemonRequest::SetQueueFilterEnabled(queue_filter),
-        };
         if let Err(e) = self.client.request(req).await {
-            let ds = self.daemon_state.read().await;
             let mut cs = self.client_state.write().await;
-            let state = AppState {
-                daemon: &ds,
-                client: &mut cs,
-            };
-            state.client.notify_error(format!("Failed to save: {e}"));
+            restore_field(&mut cs.settings_state, &before, change);
+            cs.notify_error(format!("Not saved: {e}"));
             return Ok(());
         }
 
@@ -167,6 +103,54 @@ impl App {
         }
 
         Ok(())
+    }
+}
+
+/// The request that saves `field` as it is now in `s`.
+fn save_request(s: &SettingsState, field: SettingsField) -> DaemonRequest {
+    match field {
+        SettingsField::Theme => DaemonRequest::SetTheme(s.theme_name().to_string()),
+        SettingsField::Cava => DaemonRequest::SetCavaEnabled(s.cava_enabled),
+        SettingsField::CavaSize => DaemonRequest::SetCavaSize(s.cava_size),
+        SettingsField::CavaAxes | SettingsField::CavaColors | SettingsField::CavaOption(_) => {
+            DaemonRequest::SetCavaView(s.cava_view)
+        }
+        SettingsField::CoverArt => DaemonRequest::SetCoverArtEnabled(s.cover_art),
+        SettingsField::CoverArtSize => DaemonRequest::SetCoverArtSize(s.cover_art_size),
+        SettingsField::Repeat => DaemonRequest::SetRepeatMode(s.repeat_mode),
+        SettingsField::AutoContinue => DaemonRequest::SetAutoContinue(s.auto_continue),
+        SettingsField::Scrobble => DaemonRequest::SetScrobble(s.scrobble),
+        SettingsField::ReplayGain | SettingsField::ReplayGainPreamp => {
+            DaemonRequest::SetReplayGain {
+                mode: s.replay_gain,
+                preamp_db: s.replay_gain_preamp,
+            }
+        }
+        SettingsField::Daemon => DaemonRequest::SetDaemonEnabled(s.daemon_enabled),
+        SettingsField::Notifications => DaemonRequest::SetNotifications(s.notifications),
+        SettingsField::QueueFilter => DaemonRequest::SetQueueFilterEnabled(s.queue_filter),
+    }
+}
+
+/// Put back the one setting whose save failed; the rest may have changed since.
+fn restore_field(s: &mut SettingsState, before: &SettingsState, field: SettingsField) {
+    match field {
+        SettingsField::Theme => s.theme_index = before.theme_index.min(s.themes.len() - 1),
+        SettingsField::Cava => s.cava_enabled = before.cava_enabled,
+        SettingsField::CavaSize => s.cava_size = before.cava_size,
+        SettingsField::CavaAxes | SettingsField::CavaColors | SettingsField::CavaOption(_) => {
+            s.cava_view = before.cava_view;
+        }
+        SettingsField::CoverArt => s.cover_art = before.cover_art,
+        SettingsField::CoverArtSize => s.cover_art_size = before.cover_art_size,
+        SettingsField::Repeat => s.repeat_mode = before.repeat_mode,
+        SettingsField::AutoContinue => s.auto_continue = before.auto_continue,
+        SettingsField::Scrobble => s.scrobble = before.scrobble,
+        SettingsField::ReplayGain => s.replay_gain = before.replay_gain,
+        SettingsField::ReplayGainPreamp => s.replay_gain_preamp = before.replay_gain_preamp,
+        SettingsField::Daemon => s.daemon_enabled = before.daemon_enabled,
+        SettingsField::Notifications => s.notifications = before.notifications,
+        SettingsField::QueueFilter => s.queue_filter = before.queue_filter,
     }
 }
 
