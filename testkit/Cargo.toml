@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-ferrosonic-tui = { path = ".." }
+ferrosonic = { package = "ferrosonic-tui", path = ".." }
 async-trait = "0.1"
 ratatui = "0.30"
 serde_json = "1"
