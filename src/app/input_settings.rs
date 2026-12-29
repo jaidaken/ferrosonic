@@ -58,9 +58,11 @@ impl App {
             if field == SettingsField::Cava {
                 // Switching the visualiser on gives a refused config another try.
                 self.cava_refused = None;
+                self.restart_cava().await;
+            } else {
+                self.restart_cava_soon();
             }
-            self.restart_cava().await;
-        } else if self.cava_parser.is_some() {
+        } else {
             self.stop_cava();
             self.client_state.write().await.cava_screen.clear();
         }

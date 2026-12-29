@@ -27,7 +27,9 @@ impl App {
             }
             Event::Mouse(mouse) => self.handle_mouse(mouse).await,
             Event::Resize(_, _) => {
-                self.resize_cava().await;
+                if self.cava_active() {
+                    self.restart_cava_soon();
+                }
                 Ok(())
             }
             _ => Ok(()),

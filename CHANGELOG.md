@@ -97,6 +97,10 @@
 
 - **A client that disconnects no longer keeps an idle daemon alive.**
 
+- **The visualizer stays on screen while you change its settings.** Each key
+  press used to empty the pane for more than half a second. The old bars now
+  stay until the new ones are ready.
+
 - **A cava that stops later clears its pane** instead of leaving frozen bars.
 
 ### Changed

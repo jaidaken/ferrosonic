@@ -63,14 +63,12 @@ pub struct App {
     pub daemon_state: SharedDaemonState,
     /// Client-local UI state.
     pub client_state: SharedClientState,
-    pub(crate) cava_process: Option<std::process::Child>,
-    pub(crate) cava_pty_master: Option<std::fs::File>,
-    pub(crate) cava_parser: Option<vt100::Parser>,
-    /// Holding the `NamedTempFile` keeps the cava config alive and
-    /// removes it on drop / `stop_cava`.
-    pub(crate) cava_config: Option<tempfile::NamedTempFile>,
-    /// When the running cava was started; an exit soon after is a refused config.
-    pub(crate) cava_started: Option<std::time::Instant>,
+    /// The cava on screen.
+    cava: Option<cava_pipe::CavaRun>,
+    /// A cava with newer settings that has no bars to show yet.
+    cava_next: Option<cava_pipe::CavaRun>,
+    /// When to restart cava for the settings that changed.
+    cava_due: Option<std::time::Instant>,
     /// Text of a user cava config that cava refused; ignored until it changes.
     pub(crate) cava_refused: Option<String>,
     /// How long work on the music server may hold the keys; `None` waits until it ends.
@@ -110,11 +108,9 @@ impl App {
             client,
             daemon_state,
             client_state,
-            cava_process: None,
-            cava_pty_master: None,
-            cava_parser: None,
-            cava_config: None,
-            cava_started: None,
+            cava: None,
+            cava_next: None,
+            cava_due: None,
             cava_refused: None,
             key_wait: None,
             cover_art: std::sync::Arc::new(std::sync::Mutex::new(
@@ -574,7 +570,7 @@ impl App {
     }
 
     const fn tick_rate(&self) -> Duration {
-        if self.cava_parser.is_some() {
+        if self.cava_active() {
             Duration::from_millis(16)
         } else {
             Duration::from_millis(100)

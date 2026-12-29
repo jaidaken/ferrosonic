@@ -1,6 +1,7 @@
 //! cava subprocess: spawn, drain, config generation.
 
 use std::os::unix::io::FromRawFd;
+use std::time::{Duration, Instant};
 
 use tracing::{error, info};
 
@@ -10,21 +11,56 @@ use crate::cava_view::{BandLayout, CavaColors, CavaOption, CavaPlan, CavaView};
 use crate::ui::theme::ThemeData;
 
 /// A cava that dies this soon after its start refused its config.
-const CAVA_STARTUP: std::time::Duration = std::time::Duration::from_secs(5);
+const CAVA_STARTUP: Duration = Duration::from_secs(5);
+/// Presses closer together than this cause one restart, after the last of them.
+const CAVA_SETTLE: Duration = Duration::from_millis(150);
+/// A cava that refuses its config prints why and exits within this time.
+const CAVA_REFUSAL: Duration = Duration::from_millis(100);
+/// Show a new cava after this time even if its bars are still empty.
+const CAVA_FIRST_BARS: Duration = Duration::from_millis(1500);
 /// Longest cava error text put in a notification.
 const CAVA_ERROR_CHARS: usize = 160;
 
+/// One cava process with the pty it draws on. Dropping it ends the process.
+pub(super) struct CavaRun {
+    process: std::process::Child,
+    master: std::fs::File,
+    parser: vt100::Parser,
+    started: Instant,
+    /// Removes the generated config file on drop.
+    _config: tempfile::NamedTempFile,
+}
+
+impl Drop for CavaRun {
+    fn drop(&mut self) {
+        // Both fail only when the process is gone already.
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+impl CavaRun {
+    fn drain(&mut self) -> DrainOutcome {
+        drain_into_parser(&mut self.master, &mut self.parser)
+    }
+
+    /// Whether this cava accepted its config and has bars to show.
+    fn has_drawn(&self) -> bool {
+        let age = self.started.elapsed();
+        age >= CAVA_FIRST_BARS
+            || (age >= CAVA_REFUSAL && !self.parser.screen().contents().trim().is_empty())
+    }
+}
+
 impl App {
-    /// Spawn cava on a pty sized to the terminal, replacing any running instance.
+    /// Spawn cava on a pty sized to the terminal. A running cava stays on
+    /// screen until the new one has drawn its first bars.
     pub fn start_cava(&mut self, settings: &SettingsState) {
-        self.stop_cava();
+        self.cava_next = None;
+        self.cava_due = None;
 
         // Backstop: remove cava configs leaked by a SIGKILLed prior session.
-        crate::io_util::sweep_stale_tmp_files(
-            "ferrosonic-cava-",
-            ".conf",
-            std::time::Duration::from_hours(1),
-        );
+        crate::io_util::sweep_stale_tmp_files("ferrosonic-cava-", ".conf", Duration::from_hours(1));
 
         let (term_w, term_h) = crossterm::terminal::size().unwrap_or((80, 24));
         let view = &settings.cava_view;
@@ -102,11 +138,13 @@ impl App {
                 let master_file = unsafe { std::fs::File::from_raw_fd(master) };
                 let parser = vt100::Parser::new(cava_h, cava_w, 0);
 
-                self.cava_process = Some(child);
-                self.cava_pty_master = Some(master_file);
-                self.cava_parser = Some(parser);
-                self.cava_config = Some(cfg);
-                self.cava_started = Some(std::time::Instant::now());
+                self.cava_next = Some(CavaRun {
+                    process: child,
+                    master: master_file,
+                    parser,
+                    started: Instant::now(),
+                    _config: cfg,
+                });
                 info!("Cava started in noncurses mode ({}x{})", cava_w, cava_h);
             }
             Err(e) => {
@@ -142,12 +180,14 @@ impl App {
         }
     }
 
-    /// Restart a running cava at the new terminal size.
-    pub(super) async fn resize_cava(&mut self) {
-        if self.cava_parser.is_some() {
-            self.client_state.write().await.cava_screen.clear();
-            self.restart_cava().await;
-        }
+    /// Whether a cava runs or is about to.
+    pub(super) const fn cava_active(&self) -> bool {
+        self.cava.is_some() || self.cava_next.is_some() || self.cava_due.is_some()
+    }
+
+    /// Restart cava with the new settings or size once no more changes arrive.
+    pub(super) fn restart_cava_soon(&mut self) {
+        self.cava_due = Some(Instant::now() + CAVA_SETTLE);
     }
 
     /// Re-read the user's cava config, then start cava with the current settings.
@@ -163,6 +203,7 @@ impl App {
 
     /// Report why cava refused to start; retry once without the user's config.
     async fn recover_cava(&mut self, why: &str) {
+        self.stop_cava();
         let user = {
             let mut cs = self.client_state.write().await;
             cs.cava_screen.clear();
@@ -184,43 +225,48 @@ impl App {
         }
     }
 
-    /// Kill the cava subprocess and drop its pty state.
+    /// End every cava process and cancel a planned restart.
     pub fn stop_cava(&mut self) {
-        if let Some(ref mut child) = self.cava_process {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        self.cava_process = None;
-        self.cava_pty_master = None;
-        self.cava_parser = None;
-        self.cava_config = None;
+        self.cava = None;
+        self.cava_next = None;
+        self.cava_due = None;
     }
 
     /// Drains cava pty into `client_state.cava_screen` for local render.
     pub(super) async fn read_cava_output(&mut self) {
-        let (Some(ref mut master), Some(ref mut parser)) =
-            (&mut self.cava_pty_master, &mut self.cava_parser)
-        else {
-            return;
-        };
-
-        let outcome = drain_into_parser(master, parser);
-        match outcome {
-            DrainOutcome::Bytes => {
-                let cava_screen = screen_to_cava_rows(parser.screen());
-                let mut cs = self.client_state.write().await;
-                cs.cava_screen = cava_screen;
+        if self.cava_due.is_some_and(|at| at <= Instant::now()) {
+            self.restart_cava().await;
+        }
+        let mut fresh = false;
+        if let Some(next) = &mut self.cava_next {
+            if matches!(next.drain(), DrainOutcome::Eof | DrainOutcome::HardError) {
+                let why = cava_error_text(next.parser.screen());
+                self.recover_cava(&why).await;
+                return;
             }
-            DrainOutcome::NoData => {}
+            if next.has_drawn() {
+                self.cava = self.cava_next.take();
+                fresh = true;
+            }
+        }
+
+        let Some(run) = &mut self.cava else { return };
+        match run.drain() {
+            DrainOutcome::NoData if !fresh => {}
+            DrainOutcome::Bytes | DrainOutcome::NoData => {
+                let cava_screen = screen_to_cava_rows(run.parser.screen());
+                self.client_state.write().await.cava_screen = cava_screen;
+            }
+            // The next cava takes over from this one, or reports its own failure.
+            DrainOutcome::Eof | DrainOutcome::HardError if self.cava_next.is_some() => {
+                self.cava = None;
+            }
             DrainOutcome::Eof | DrainOutcome::HardError => {
-                let why = cava_error_text(parser.screen());
-                let early = self
-                    .cava_started
-                    .is_some_and(|at| at.elapsed() < CAVA_STARTUP);
-                self.stop_cava();
-                if early {
+                let why = cava_error_text(run.parser.screen());
+                if run.started.elapsed() < CAVA_STARTUP {
                     self.recover_cava(&why).await;
                 } else {
+                    self.stop_cava();
                     let mut cs = self.client_state.write().await;
                     cs.cava_screen.clear();
                     cs.notify_error("Cava stopped");
