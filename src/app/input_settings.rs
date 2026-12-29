@@ -90,9 +90,11 @@ fn settings_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Option<Chan
     let step = match act {
         Action::SettingDecrease => -1,
         Action::SettingIncrease => 1,
+        Action::SettingReset => 0,
         _ => return None,
     };
     match row {
+        SettingsRow::Section(_) if step == 0 => None,
         SettingsRow::Section(section) => {
             let open = step > 0 && settings.closed.contains(&section);
             settings.set_open(section, open);
@@ -100,7 +102,15 @@ fn settings_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Option<Chan
         }
         SettingsRow::Field(field) if cava_ok || !field.needs_cava() => {
             let before = settings.clone();
-            if !adjust_setting(settings, field, step) {
+            let changed = match field {
+                _ if step != 0 => adjust_setting(settings, field, step),
+                SettingsField::CavaOption(opt) => {
+                    settings.cava_view.set(opt, None);
+                    settings.cava_view != before.cava_view
+                }
+                _ => false,
+            };
+            if !changed {
                 return None;
             }
             let message = change_message(settings, field);
@@ -190,7 +200,9 @@ fn adjust_setting(s: &mut SettingsState, field: SettingsField, step: i32) -> boo
                 return false;
             }
             let shown = s.cava_plan().get(opt);
+            let before = s.cava_view;
             s.cava_view.step(opt, shown, step);
+            return s.cava_view != before;
         }
         SettingsField::CoverArt => s.cover_art = !s.cover_art,
         SettingsField::CoverArtSize => {

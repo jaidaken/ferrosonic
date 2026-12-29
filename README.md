@@ -175,7 +175,7 @@ ReplayGainPreamp = 0
 
 The visualizer uses your own cava config (`~/.config/cava/config`, or under `$XDG_CONFIG_HOME`), so your framerate, input, smoothing, equalizer and cava theme apply. ferrosonic never writes to that file. It re-reads the file each time cava starts, for example when you toggle the visualizer.
 
-An option you change in Settings overrides the same cava option and is saved in `config.toml`. The others keep following your cava config, or the default below if that does not set them. Delete a key, or step past either end of its range in Settings, to drop the override.
+An option you change in Settings overrides the same cava option and is saved in `config.toml`. The others keep following your cava config, or the default below if that does not set them. To drop an override, press `Delete` or `Backspace` on its row in Settings, or delete its key from the file.
 
 | Key | Values | Default |
 |---|---|---|
@@ -433,6 +433,7 @@ An unknown action name, a key string that does not parse, or a value that is not
 | `delete_playlist` | `D` | Playlists |
 | `setting_decrease` | `Left` | Settings |
 | `setting_increase` | `Right` `Enter` | Settings |
+| `setting_reset` | `Delete` `Backspace` | Settings (visualizer options) |
 | `server_prev_field` | `Up` | Server |
 | `server_next_field` | `Down` | Server |
 

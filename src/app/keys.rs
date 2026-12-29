@@ -156,6 +156,8 @@ pub enum Action {
     SettingDecrease,
     /// Step the selected setting up.
     SettingIncrease,
+    /// Drop the selected visualiser override, so the cava config decides again.
+    SettingReset,
     /// Select the previous server field.
     ServerPrevField,
     /// Select the next server field.
@@ -336,6 +338,12 @@ pub const DEFS: &[Def] = &[
         "setting_increase",
         &[Page::Settings],
         &["right", "enter"],
+    ),
+    d(
+        Action::SettingReset,
+        "setting_reset",
+        &[Page::Settings],
+        &["delete", "backspace"],
     ),
     d(
         Action::ServerPrevField,

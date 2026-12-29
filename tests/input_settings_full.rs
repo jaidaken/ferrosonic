@@ -517,7 +517,7 @@ async fn view_of(fx: &AppFixture) -> CavaView {
 
 #[tokio::test]
 #[serial]
-async fn cava_bands_step_by_eight_and_return_to_the_cava_config() -> R {
+async fn cava_bands_step_by_eight_and_stop_at_both_ends() -> R {
     let mut fx = build_app().await?;
     let bands = SettingsField::CavaOption(CavaOption::Bands);
     select_cava(&fx, bands, CavaView::default(), true).await;
@@ -530,7 +530,7 @@ async fn cava_bands_step_by_eight_and_return_to_the_cava_config() -> R {
     }
     assert_eq!(view_of(&fx).await.bands, Some(0), "Auto as an override");
     fx.app.handle_key(key(KeyCode::Left)).await?;
-    assert_eq!(view_of(&fx).await.bands, None, "past the low end");
+    assert_eq!(view_of(&fx).await.bands, Some(0), "stops at the low end");
 
     let top = CavaView {
         bands: Some(256),
@@ -538,7 +538,34 @@ async fn cava_bands_step_by_eight_and_return_to_the_cava_config() -> R {
     };
     select_cava(&fx, bands, top, true).await;
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert_eq!(view_of(&fx).await.bands, None, "past the high end");
+    assert_eq!(view_of(&fx).await.bands, Some(256), "stops at the high end");
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn high_freq_stops_at_24_khz_and_delete_drops_the_override() -> R {
+    let mut fx = build_app().await?;
+    let high = SettingsField::CavaOption(CavaOption::HighFreq);
+    let keep = CavaView {
+        bands: Some(64),
+        ..CavaView::default()
+    };
+    select_cava(&fx, high, keep, true).await;
+    for _ in 0..6 {
+        fx.app.handle_key(key(KeyCode::Right)).await?;
+    }
+    assert_eq!(view_of(&fx).await.high_hz, Some(24000));
+    fx.app.handle_key(key(KeyCode::Delete)).await?;
+    assert_eq!(view_of(&fx).await, keep, "only this option is reset");
+    let saved = fx.app.daemon_state.read().await.config.cava_view();
+    assert_eq!(saved, keep, "the reset is saved");
+
+    select_cava(&fx, SettingsField::Repeat, keep, true).await;
+    let before = fx.app.client_state.read().await.settings_state.repeat_mode;
+    fx.app.handle_key(key(KeyCode::Delete)).await?;
+    let after = fx.app.client_state.read().await.settings_state.repeat_mode;
+    assert_eq!(after, before, "other settings have nothing to reset");
     Ok(())
 }
 

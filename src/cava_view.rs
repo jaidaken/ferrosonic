@@ -146,6 +146,19 @@ impl CavaOption {
         }
     }
 
+    /// True for a switch or a side: its values have no lowest and highest.
+    const fn is_choice(self) -> bool {
+        matches!(
+            self,
+            Self::Orientation
+                | Self::Stereo
+                | Self::Reverse
+                | Self::Autosens
+                | Self::Monstercat
+                | Self::Waves
+        )
+    }
+
     /// Pull a value into the range the option supports.
     fn clamp(self, v: u32) -> u32 {
         if v == 0 && self == Self::Bands {
@@ -445,18 +458,21 @@ impl CavaView {
         self
     }
 
-    /// Step `opt` in `dir` from the value on screen. A step past either end
-    /// clears the override, which hands the option back to the cava config.
+    /// Step `opt` in `dir` from the value on screen. A number stops at the end
+    /// of its range; a switch or a side starts over.
     pub fn step(&mut self, opt: CavaOption, shown: u32, dir: i32) {
-        let cur = self.get(opt);
-        let from = cur.unwrap_or(shown);
-        let ladder = opt.ladder();
-        let next = if dir > 0 {
-            ladder.iter().copied().find(|&v| v > from)
-        } else {
-            ladder.iter().rev().copied().find(|&v| v < from)
-        };
-        self.set(opt, next.or_else(|| cur.is_none().then_some(shown)));
+        let from = self.get(opt).unwrap_or(shown);
+        let mut ladder = opt.ladder();
+        if dir < 0 {
+            ladder.reverse();
+        }
+        let next = ladder
+            .iter()
+            .find(|&&v| if dir > 0 { v > from } else { v < from });
+        let next = next.or_else(|| ladder.first().filter(|_| opt.is_choice()));
+        if let Some(&v) = next {
+            self.set(opt, Some(v));
+        }
     }
 
     /// Settle every option: override, then the user's cava config, then the default.
@@ -732,35 +748,44 @@ mod tests {
     }
 
     #[test]
-    fn a_step_past_either_end_hands_the_option_back() {
-        let mut v = CavaView::default();
-        v.step(CavaOption::HighFreq, 18000, 1);
-        assert_eq!(v.high_hz, Some(20000));
-        for _ in 0..3 {
-            v.step(CavaOption::HighFreq, 0, 1);
+    fn a_number_stops_at_both_ends_and_a_choice_starts_over() {
+        for opt in CavaOption::ALL {
+            let ladder = opt.ladder();
+            let (first, last) = (ladder[0], ladder[ladder.len() - 1]);
+            for (dir, end, start) in [(1, last, first), (-1, first, last)] {
+                let mut v = CavaView::default();
+                v.set(opt, Some(end));
+                v.step(opt, end, dir);
+                let want = if opt.is_choice() { start } else { end };
+                assert_eq!(v.get(opt), Some(want), "{opt:?} {dir}");
+            }
         }
-        assert_eq!(v.high_hz, None, "past 24 kHz");
-
-        v.step(CavaOption::LowFreq, 10, -1);
-        assert_eq!(v.low_hz, Some(10), "at the end already: pin the value");
-        v.step(CavaOption::LowFreq, 10, -1);
-        assert_eq!(v.low_hz, None);
     }
 
     #[test]
-    fn every_option_returns_to_unset_in_both_directions() {
+    fn every_value_can_be_reached_from_the_default() {
         for opt in CavaOption::ALL {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut v = CavaView::default();
             for dir in [1, -1] {
-                let mut v = CavaView::default();
-                let steps = (0..100)
-                    .take_while(|_| {
-                        v.step(opt, opt.default_value(), dir);
-                        v.get(opt).is_some()
-                    })
-                    .count();
-                assert!((1..100).contains(&steps), "{opt:?} {dir}: {steps}");
+                for _ in 0..200 {
+                    v.step(opt, opt.default_value(), dir);
+                    seen.extend(v.get(opt));
+                }
             }
+            assert_eq!(
+                seen.into_iter().collect::<Vec<_>>(),
+                opt.ladder(),
+                "{opt:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_step_at_the_end_without_an_override_adds_none() {
+        let mut v = CavaView::default();
+        v.step(CavaOption::LowFreq, 10, -1);
+        assert_eq!(v, CavaView::default());
     }
 
     #[test]

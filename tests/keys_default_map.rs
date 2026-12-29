@@ -171,6 +171,8 @@ fn old_map() -> Vec<(Option<Page>, KeyEvent, Action)> {
         (code(KeyCode::Left), SettingDecrease),
         (code(KeyCode::Right), SettingIncrease),
         (code(KeyCode::Enter), SettingIncrease),
+        (code(KeyCode::Delete), SettingReset),
+        (code(KeyCode::Backspace), SettingReset),
     ] {
         rows.push((settings, k, a));
     }

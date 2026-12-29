@@ -146,10 +146,8 @@ fn settings_help_text(row: SettingsRow, cava_ok: bool, keymap: &Keymap) -> Strin
             format!("{change} to pick the colors (auto / theme / cava config)")
         }
         SettingsField::CavaOption(opt) => {
-            format!(
-                "{arrows} {}; past either end = cava config",
-                option_help(opt)
-            )
+            let reset = keymap.first_labels(&[Action::SettingReset], " ");
+            format!("{arrows} {}; {reset} = cava config", option_help(opt))
         }
         SettingsField::CoverArt => {
             format!("{change} to toggle cover art in the now-playing section")

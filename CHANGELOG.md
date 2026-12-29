@@ -13,8 +13,8 @@
 
 - **More visualizer settings.** Colors, bar width, bar spacing, orientation,
   stereo, reverse, framerate, auto sensitivity, sensitivity, noise reduction,
-  monstercat and waves. Each row names where its value comes from; step past
-  either end of the range to follow your cava config again.
+  monstercat and waves. Each row names where its value comes from. `Delete`
+  or `Backspace` drops your change, so the row follows your cava config again.
 
 - **Collapsible Settings sections.** Enter on a heading opens or closes it.
   The cava settings moved to their own Visualizer section, closed at first.
