@@ -291,6 +291,8 @@ pub enum DaemonResponse {
     CoverArt(Vec<u8>),
     /// Lyrics of the requested song; `None` when the server has none.
     Lyrics(Option<Lyrics>),
+    /// A refresh got no new data. A `Notification` event names the server error, if any.
+    NotRefreshed,
     /// Reply to `Ping`.
     Pong,
 }

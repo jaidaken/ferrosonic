@@ -8,21 +8,52 @@ use crate::config::Config;
 use crate::daemon::core::DaemonCore;
 use crate::error::Error;
 use crate::ipc::protocol::{DaemonEvent, PasswordStorage};
+use crate::secret_store::{KeyStoreError, KeyStoreResult};
 use crate::subsonic::SubsonicClient;
 
+/// Run a keychain call off the async workers: it can wait for the user to unlock it.
+async fn keychain<T: Send + 'static>(
+    op: impl FnOnce() -> KeyStoreResult<T> + Send + 'static,
+) -> KeyStoreResult<T> {
+    tokio::task::spawn_blocking(op)
+        .await
+        .unwrap_or_else(|e| Err(KeyStoreError::Backend(e.to_string())))
+}
+
 /// Undo a keychain write whose config save failed.
-fn restore_keychain(old: &Config, base_url: &str, username: &str, key_changed: bool) {
+async fn restore_keychain(old: Config, base_url: String, username: String) {
+    let key_changed = old.base_url != base_url || old.username != username;
     let undone = if key_changed || !old.password_keyring {
-        crate::secret_store::delete(base_url, username)
+        keychain(move || crate::secret_store::delete(&base_url, &username)).await
     } else if old.env_shadowed_password.is_some() {
         // The previous entry was never read, so it cannot be put back.
         warn!("The keychain now holds the new password, but the config was not saved");
         return;
     } else {
-        crate::secret_store::store(base_url, username, &old.password)
+        keychain(move || crate::secret_store::store(&base_url, &username, &old.password)).await
     };
     if let Err(e) = undone {
         warn!("Could not undo the keychain change: {e}");
+    }
+}
+
+/// What a `PasswordFile` holds now; `None` when it does not exist.
+fn read_password_file(path: &str) -> std::io::Result<Option<zeroize::Zeroizing<Vec<u8>>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(zeroize::Zeroizing::new(bytes))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Undo a `PasswordFile` write whose config save failed.
+fn restore_password_file(path: &str, previous: Option<&[u8]>) {
+    let undone = previous.map_or_else(
+        || std::fs::remove_file(path),
+        |bytes| crate::io_util::atomic_write_bytes_private(std::path::Path::new(path), bytes),
+    );
+    if let Err(e) = undone {
+        warn!("Could not undo the change to {path}: {e}");
     }
 }
 
@@ -62,41 +93,44 @@ impl DaemonCore {
                 .map_err(Error::Subsonic)?;
 
         let _apply = self.apply_lock.lock().await;
-        let mut state = self.state.write().await;
-        let old = state.config.clone();
+        let old = self.state.read().await.config.clone();
         let key_changed = old.base_url != base_url || old.username != username;
-        let mut next = old.clone();
-        next.base_url = base_url.to_string();
-        next.username = username.to_string();
-        next.password_keyring = false;
-        // The typed password replaces the inline one; only the external stores below blank it.
-        next.env_shadowed_password = None;
-        next.password = crate::secret::Secret::new();
-        let pf_opt = old.password_file.clone().filter(|s| !s.is_empty());
+        // The typed password replaces the inline one; only the inline store keeps it in the config.
+        let mut inline = crate::secret::Secret::new();
+        let mut env_shadowed = None;
+        let mut keyring = false;
+        let mut file_before = None;
+        let password_file = old
+            .password_file
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(Config::expand_tilde);
         let storage = if old.env_shadowed_password.is_some() && *password == old.password {
             // Only the URL or user changed: the environment still owns the password.
-            next.env_shadowed_password
-                .clone_from(&old.env_shadowed_password);
-            next.password_keyring = old.password_keyring;
+            env_shadowed.clone_from(&old.env_shadowed_password);
+            keyring = old.password_keyring;
             PasswordStorage::Environment
         } else if old.password_eval.is_some() {
             // The command owns the secret; never persist the typed password.
             PasswordStorage::PasswordEval
-        } else if let Some(pf) = pf_opt.as_deref() {
-            if let Err(e) = crate::config::write_password_file_atomic(pf, password) {
-                error!("Failed to write password to {}: {}", pf, e);
+        } else if let Some(path) = &password_file {
+            file_before = read_password_file(path).map_err(Error::Io)?;
+            if let Err(e) = crate::config::write_password_file_atomic(path, password) {
+                error!("Failed to write password to {}: {}", path, e);
                 return Err(Error::Io(e));
             }
             PasswordStorage::PasswordFile
         } else {
-            match crate::secret_store::store(base_url, username, password) {
+            let (url, user, secret) =
+                (base_url.to_string(), username.to_string(), password.clone());
+            match keychain(move || crate::secret_store::store(&url, &user, &secret)).await {
                 Ok(()) => {
-                    next.password_keyring = true;
+                    keyring = true;
                     PasswordStorage::Keyring
                 }
                 Err(e) => {
                     warn!("OS keychain unavailable ({e}); writing the password inline to the owner-only config file");
-                    next.password = password.clone();
+                    inline = password.clone();
                     PasswordStorage::Inline
                 }
             }
@@ -107,28 +141,47 @@ impl DaemonCore {
         } else {
             &["BaseURL", "Username", "Password", "PasswordKeyring"]
         };
-        if let Err(e) = next.save_changes(&old, form) {
-            if storage == PasswordStorage::Keyring {
-                restore_keychain(&old, base_url, username, key_changed);
+        // Read again: another setting may have changed while the keychain waited.
+        let mut state = self.state.write().await;
+        let mut next = state.config.clone();
+        next.base_url = base_url.to_string();
+        next.username = username.to_string();
+        next.password_keyring = keyring;
+        next.env_shadowed_password = env_shadowed;
+        next.password = inline;
+        let saved = next.save_changes(&state.config, form);
+        if saved.is_ok() {
+            next.password = password.clone();
+            state.config = next;
+        }
+        let music_folder_id = state.config.music_folder_id;
+        drop(state);
+        if let Err(e) = saved {
+            match (storage, &password_file) {
+                (PasswordStorage::Keyring, _) => {
+                    restore_keychain(old, base_url.to_string(), username.to_string()).await;
+                }
+                (PasswordStorage::PasswordFile, Some(path)) => {
+                    restore_password_file(path, file_before.as_ref().map(|b| b.as_slice()));
+                }
+                _ => {}
             }
             return Err(Error::Config(e));
         }
-        next.password = password.clone();
-        state.config = next;
-        drop(state);
 
-        // Outside the state lock so keychain IO never blocks readers: drop an
-        // orphaned entry when the credential left the keychain or its key changed.
+        // Drop an orphaned entry when the credential left the keychain or its key changed.
         if old.password_keyring
             && storage != PasswordStorage::Environment
             && (storage != PasswordStorage::Keyring || key_changed)
         {
-            if let Err(e) = crate::secret_store::delete(&old.base_url, &old.username) {
+            if let Err(e) =
+                keychain(move || crate::secret_store::delete(&old.base_url, &old.username)).await
+            {
                 warn!("Could not remove the previous keychain entry: {e}");
             }
         }
 
-        new_client.set_music_folder(old.music_folder_id);
+        new_client.set_music_folder(music_folder_id);
         {
             // R4: bump gen before installing client, both under subsonic write so refreshes serialize.
             let mut slot = self.subsonic.write().await;

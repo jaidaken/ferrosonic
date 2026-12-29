@@ -136,8 +136,7 @@ impl App {
                             .daemon
                             .queue
                             .get(idx)
-                            .map(|s| s.title.clone())
-                            .unwrap_or_default();
+                            .map_or_else(String::new, |s| s.title.clone());
                         let queue_len = state.daemon.queue.len();
                         if queue_len <= 1 {
                             state.client.queue_state.selected = None;

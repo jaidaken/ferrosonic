@@ -22,6 +22,8 @@ pub struct DaemonState {
     /// `(major, minor)` of the mpv driving playback; `None` until probed.
     /// Set in [`crate::daemon::core::DaemonCore::snapshot`], not stored state.
     pub mpv_version: Option<(u16, u16)>,
+    /// Config file the daemon reads and saves. Set in `snapshot`, like `mpv_version`.
+    pub config_path: Option<std::path::PathBuf>,
 }
 
 impl DaemonState {

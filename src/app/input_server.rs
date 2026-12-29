@@ -1,7 +1,7 @@
 //! Server-config page input.
 
 use crossterm::event::{self, KeyCode};
-use tracing::info;
+use tracing::{error, info};
 
 use crate::error::Error;
 
@@ -11,6 +11,8 @@ use super::{App, AppState, DaemonRequest, Page};
 
 const MAX_FIELD_LEN: usize = 1024;
 const SERVER_FIELD_COUNT: usize = 5;
+/// How long a server save may hold the keys before it goes on in the background.
+const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl App {
     // Cohesive single match/render; splitting would fragment one logical unit.
@@ -168,37 +170,12 @@ impl App {
                         drop(cs);
                         drop(ds);
 
-                        match self
-                            .client
-                            .request(DaemonRequest::UpdateServerConfig {
-                                base_url,
-                                username,
-                                password,
-                            })
-                            .await
-                        {
-                            Ok(resp) => {
-                                info!("Config saved and refetched");
-                                let ds = self.daemon_state.read().await;
-                                let mut cs = self.client_state.write().await;
-                                let state = AppState {
-                                    daemon: &ds,
-                                    client: &mut cs,
-                                };
-                                state.client.server_state.status = Some(server_save_status(&resp));
-                            }
-                            Err(e) => {
-                                info!("Config save failed: {}", e);
-                                let ds = self.daemon_state.read().await;
-                                let mut cs = self.client_state.write().await;
-                                let state = AppState {
-                                    daemon: &ds,
-                                    client: &mut cs,
-                                };
-                                state.client.server_state.status =
-                                    Some(format!("Save failed: {e}"));
-                            }
-                        }
+                        self.save_server(DaemonRequest::UpdateServerConfig {
+                            base_url,
+                            username,
+                            password,
+                        })
+                        .await;
                         return Ok(());
                     }
                     _ => {} // Ignore Enter on text fields (handles paste with newlines)
@@ -208,6 +185,30 @@ impl App {
         }
 
         Ok(())
+    }
+}
+
+impl App {
+    /// Save the server form. A save that takes long, such as one that waits for
+    /// the keychain, goes on in the background and sets the status when it ends.
+    async fn save_server(&self, req: DaemonRequest) {
+        let (client, client_state) = (self.client.clone(), self.client_state.clone());
+        let save = tokio::spawn(async move {
+            let status = match client.request(req).await {
+                Ok(resp) => {
+                    info!("Config saved and refetched");
+                    server_save_status(&resp)
+                }
+                Err(e) => {
+                    info!("Config save failed: {}", e);
+                    format!("Save failed: {e}")
+                }
+            };
+            client_state.write().await.server_state.status = Some(status);
+        });
+        if let Ok(Err(e)) = tokio::time::timeout(SAVE_WAIT, save).await {
+            error!("Server save failed: {e}");
+        }
     }
 }
 

@@ -284,7 +284,7 @@ fn push_artist_with_albums(
         greyed: false,
     });
     if expanded {
-        push_sorted_albums(items, albums.map(<[Album]>::to_vec).unwrap_or_default());
+        push_sorted_albums(items, albums.map_or_else(Vec::new, <[Album]>::to_vec));
     }
 }
 
@@ -416,7 +416,7 @@ fn tree_row(
             ("", artist.name.as_str(), String::new(), styled(fg))
         }
         TreeItem::Album { album } => {
-            let year = album.year.map(|y| format!(" [{y}]")).unwrap_or_default();
+            let year = album.year.map_or_else(String::new, |y| format!(" [{y}]"));
             ("  └─ ", album.name.as_str(), year, styled(colors.album))
         }
         TreeItem::Song { song } => (
@@ -432,7 +432,7 @@ fn tree_row(
             Style::default().fg(colors.muted),
         ),
         TreeItem::AlbumLabel { name, year } => {
-            let y = year.map(|y| format!(" [{y}]")).unwrap_or_default();
+            let y = year.map_or_else(String::new, |y| format!(" [{y}]"));
             ("  └─ ", name.as_str(), y, Style::default().fg(colors.muted))
         }
     };

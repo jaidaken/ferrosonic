@@ -461,6 +461,7 @@ impl DaemonCore {
         snap.config.password.clear();
         snap.config.password_file = None;
         snap.mpv_version = self.mpv.lock().await.mpv_version();
+        snap.config_path = crate::config::paths::config_file();
         snap
     }
 

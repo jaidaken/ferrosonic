@@ -32,6 +32,9 @@ pub fn spawn_daemon_exe(exe: &Path) -> std::io::Result<u32> {
         || std::env::var_os("NEXTEST").is_some();
 
     let mut cmd = Command::new(exe);
+    if let Some(config) = crate::config::paths::chosen_config_file() {
+        cmd.arg("--config").arg(config);
+    }
     cmd.arg("--daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

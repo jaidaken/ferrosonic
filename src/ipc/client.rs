@@ -73,28 +73,18 @@ impl DaemonClient for InProcessClient {
             DaemonRequest::ClearQueueHistory => Ok(DaemonResponse::HistoryCleared(
                 core.clear_queue_history().await,
             )),
-            DaemonRequest::RefreshStarred => {
-                core.refresh_starred().await;
-                Ok(DaemonResponse::Ok)
-            }
-            DaemonRequest::RefreshRandom => {
-                core.refresh_random().await;
-                Ok(DaemonResponse::Ok)
-            }
+            DaemonRequest::RefreshStarred => Ok(refresh_response(core.refresh_starred().await)),
+            DaemonRequest::RefreshRandom => Ok(refresh_response(core.refresh_random().await)),
             DaemonRequest::RefreshArtists => {
                 core.invalidate_library_caches().await;
-                core.refresh_artists().await;
-                core.refresh_music_folders().await;
-                Ok(DaemonResponse::Ok)
+                let artists = core.refresh_artists().await;
+                let folders = core.refresh_music_folders().await;
+                Ok(refresh_response(artists && folders))
             }
             DaemonRequest::SetMusicFolder(id) => ok_response(core.set_music_folder(id).await),
-            DaemonRequest::RefreshPlaylists => {
-                core.refresh_playlists().await;
-                Ok(DaemonResponse::Ok)
-            }
+            DaemonRequest::RefreshPlaylists => Ok(refresh_response(core.refresh_playlists().await)),
             DaemonRequest::RefreshRadioStations => {
-                core.refresh_radio_stations().await;
-                Ok(DaemonResponse::Ok)
+                Ok(refresh_response(core.refresh_radio_stations().await))
             }
             DaemonRequest::CreatePlaylist { name, song_ids } => {
                 ok_response(core.create_playlist(&name, &song_ids).await)
@@ -377,6 +367,14 @@ impl InProcessClient {
         // without this it broadcasts Shutdown but keeps listening.
         self.core.request_shutdown();
         Ok(DaemonResponse::Ok)
+    }
+}
+
+const fn refresh_response(stored: bool) -> DaemonResponse {
+    if stored {
+        DaemonResponse::Ok
+    } else {
+        DaemonResponse::NotRefreshed
     }
 }
 

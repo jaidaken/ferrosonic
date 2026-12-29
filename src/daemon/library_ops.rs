@@ -41,16 +41,16 @@ impl DaemonCore {
         }
     }
 
-    /// Re-fetch the internet radio stations and broadcast the new list.
-    pub async fn refresh_radio_stations(self: &Arc<Self>) {
+    /// Re-fetch the internet radio stations and broadcast the new list; `true` when stored.
+    pub async fn refresh_radio_stations(self: &Arc<Self>) -> bool {
         let Some((client, (gen_at_start, _))) = self.client_and_generation().await else {
-            return;
+            return false;
         };
         match client.get_internet_radio_stations().await {
             Ok(stations) => {
                 if self.config_gen_changed(gen_at_start) {
                     debug!("refresh_radio_stations: config changed mid-request, discarding");
-                    return;
+                    return false;
                 }
                 let entries: Vec<crate::subsonic::models::Child> = stations
                     .iter()
@@ -65,6 +65,7 @@ impl DaemonCore {
                 drop(state);
                 self.emit(DaemonEvent::RadioStationsChanged(entries));
                 self.bump_library_version();
+                true
             }
             Err(e) => {
                 error!("Failed to load radio stations: {}", e);
@@ -72,26 +73,28 @@ impl DaemonCore {
                     message: format!("Failed to load radio stations: {e}"),
                     is_error: true,
                 });
+                false
             }
         }
     }
 
-    /// Re-fetch the random-songs batch and broadcast the new list.
-    pub async fn refresh_random(self: &Arc<Self>) {
+    /// Re-fetch the random-songs batch and broadcast the new list; `true` when stored.
+    pub async fn refresh_random(self: &Arc<Self>) -> bool {
         let Some((client, (gen_at_start, _))) = self.client_and_generation().await else {
-            return;
+            return false;
         };
         match client.get_random_songs().await {
             Ok(songs) => {
                 if self.config_gen_changed(gen_at_start) {
                     debug!("refresh_random: config changed mid-request, discarding");
-                    return;
+                    return false;
                 }
                 let mut state = self.state.write().await;
                 state.library.random_songs.clone_from(&songs);
                 drop(state);
                 self.emit(DaemonEvent::RandomChanged(songs));
                 self.bump_library_version();
+                true
             }
             Err(e) => {
                 error!("Failed to load random songs: {}", e);
@@ -99,6 +102,7 @@ impl DaemonCore {
                     message: format!("Failed to load random songs: {e}"),
                     is_error: true,
                 });
+                false
             }
         }
     }
@@ -159,6 +163,10 @@ impl DaemonCore {
             }
             Err(e) => {
                 error!("Failed to load playlists: {}", e);
+                self.emit(DaemonEvent::Notification {
+                    message: format!("Failed to load playlists: {e}"),
+                    is_error: true,
+                });
                 false
             }
         }
@@ -175,6 +183,10 @@ impl DaemonCore {
             Ok(folders) => folders,
             Err(e) => {
                 error!("Failed to load music folders: {}", e);
+                self.emit(DaemonEvent::Notification {
+                    message: format!("Failed to load music folders: {e}"),
+                    is_error: true,
+                });
                 return false;
             }
         };

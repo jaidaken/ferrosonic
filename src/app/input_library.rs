@@ -144,11 +144,7 @@ impl App {
                 if let Some(idx) = state.client.artists.selected_index {
                     if let Some(item) = tree_items.get(idx) {
                         match item {
-                            TreeItem::Artist {
-                                artist,
-                                expanded: _,
-                                ..
-                            } => {
+                            TreeItem::Artist { artist, .. } => {
                                 let artist_id = artist.id.clone();
                                 let artist_name = artist.name.clone();
 
@@ -744,8 +740,7 @@ impl App {
             Some(id) => folders
                 .iter()
                 .find(|f| f.id == id)
-                .map(|f| f.name.clone())
-                .unwrap_or_default(),
+                .map_or_else(String::new, |f| f.name.clone()),
         };
         state.client.notify(format!("Library: {label}"));
         let _ = state;
@@ -817,8 +812,7 @@ impl App {
                         .artists
                         .album_selected
                         .and_then(|i| cs.artists.albums.get(i))
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default();
+                        .map_or_else(String::new, |a| a.name.clone());
                     cs.notify(format!("Playing album: {} ({} songs)", name, songs.len()));
                     songs
                 };

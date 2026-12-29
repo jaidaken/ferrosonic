@@ -460,10 +460,8 @@ impl DaemonCore {
     /// Outer `Option` gates the poll; inner is the codec itself.
     async fn stream_stats_known_codec(&self) -> Option<Option<String>> {
         use crate::daemon::state::PlaybackState;
-        let state = self.state.read().await;
-        let playing =
-            state.now_playing.state == PlaybackState::Playing && state.now_playing.song.is_some();
-        playing.then(|| state.now_playing.codec.clone())
+        let np = self.state.read().await.now_playing.clone();
+        (np.state == PlaybackState::Playing && np.song.is_some()).then_some(np.codec)
     }
 
     /// One mpv round trip per stat. Codec is fixed per track: probe until known, then keep it.
@@ -496,6 +494,7 @@ impl DaemonCore {
             np.codec.clone_from(&codec);
             np.bitrate_kbps = bitrate_kbps;
             np.download_bps = download_bps;
+            drop(state);
             changed
         };
         if changed {

@@ -80,7 +80,7 @@ pub fn get_song_without_artist_line<'a>(
             _ => String::new(),
         }
     } else {
-        song.track.map(|t| format!("{t:02}. ")).unwrap_or_default()
+        song.track.map_or_else(String::new, |t| format!("{t:02}. "))
     };
 
     let duration = song.format_duration();

@@ -152,6 +152,18 @@ async fn handle_stale_socket(path: &Path) -> std::io::Result<()> {
     }
 }
 
+async fn answer(
+    dispatcher: &dyn DaemonClient,
+    tx: &tokio::sync::mpsc::Sender<Frame>,
+    id: u64,
+    req: DaemonRequest,
+) {
+    let payload = dispatcher.request(req).await.map_err(|e| e.to_string());
+    if tx.send(Frame::Response { id, payload }).await.is_err() {
+        debug!("Client left before the reply to request {}", id);
+    }
+}
+
 // Cohesive single match/render; splitting would fragment one logical unit.
 #[allow(clippy::too_many_lines)]
 async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<(), FrameError> {
@@ -229,16 +241,10 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
     let (req_tx, mut req_rx) =
         tokio::sync::mpsc::channel::<(u64, DaemonRequest)>(EVENT_FORWARD_CAPACITY);
     let worker_tx = writer_tx.clone();
+    let worker_dispatcher = dispatcher.clone();
     let worker = tokio::spawn(async move {
         while let Some((id, req)) = req_rx.recv().await {
-            let payload = dispatcher.request(req).await.map_err(|e| e.to_string());
-            if worker_tx
-                .send(Frame::Response { id, payload })
-                .await
-                .is_err()
-            {
-                debug!("Client left before the reply to request {}", id);
-            }
+            answer(&*worker_dispatcher, &worker_tx, id, req).await;
         }
     });
 
@@ -278,6 +284,14 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
                 }
                 let payload = Ok(DaemonResponse::Pong);
                 let _ = writer_tx.send(Frame::Response { id, payload }).await;
+            }
+            // Beside the queue: the keychain can wait for the user, playback must not.
+            FrameRead::Ok(Frame::Request {
+                id,
+                req: req @ DaemonRequest::UpdateServerConfig { .. },
+            }) => {
+                let (dispatcher, tx) = (dispatcher.clone(), writer_tx.clone());
+                tokio::spawn(async move { answer(&*dispatcher, &tx, id, req).await });
             }
             FrameRead::Ok(Frame::Request { id, req }) => {
                 if req_tx.send((id, req)).await.is_err() {

@@ -511,7 +511,14 @@ impl App {
             DaemonRequest::RefreshArtists,
             DaemonRequest::RefreshPlaylists,
         ] {
-            ok &= self.send(req).await;
+            match self.client.request(req).await {
+                Ok(crate::ipc::DaemonResponse::NotRefreshed) => ok = false,
+                Ok(_) => {}
+                Err(e) => {
+                    self.report_failure(&e).await;
+                    ok = false;
+                }
+            }
         }
         ok
     }

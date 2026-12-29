@@ -1,5 +1,6 @@
 //! MPRIS2 D-Bus server.
 
+use std::future::{ready, Future};
 use std::sync::Arc;
 
 use mpris_server::{
@@ -161,8 +162,8 @@ impl MprisPlayer {
 }
 
 impl RootInterface for MprisPlayer {
-    async fn raise(&self) -> fdo::Result<()> {
-        Ok(())
+    fn raise(&self) -> impl Future<Output = fdo::Result<()>> + Send {
+        ready(Ok(()))
     }
 
     async fn quit(&self) -> fdo::Result<()> {
@@ -172,102 +173,106 @@ impl RootInterface for MprisPlayer {
         Ok(())
     }
 
-    async fn can_quit(&self) -> fdo::Result<bool> {
-        Ok(true)
+    fn can_quit(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(true))
     }
 
-    async fn fullscreen(&self) -> fdo::Result<bool> {
-        Ok(false)
+    fn fullscreen(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(false))
     }
 
-    async fn set_fullscreen(&self, _fullscreen: bool) -> Result<()> {
-        Ok(())
+    fn set_fullscreen(&self, _fullscreen: bool) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
     }
 
-    async fn can_set_fullscreen(&self) -> fdo::Result<bool> {
-        Ok(false)
+    fn can_set_fullscreen(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(false))
     }
 
-    async fn can_raise(&self) -> fdo::Result<bool> {
-        Ok(false)
+    fn can_raise(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(false))
     }
 
-    async fn has_track_list(&self) -> fdo::Result<bool> {
-        Ok(false)
+    fn has_track_list(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(false))
     }
 
-    async fn identity(&self) -> fdo::Result<String> {
-        Ok("Ferrosonic".to_string())
+    fn identity(&self) -> impl Future<Output = fdo::Result<String>> + Send {
+        ready(Ok("Ferrosonic".to_string()))
     }
 
-    async fn desktop_entry(&self) -> fdo::Result<String> {
-        Ok("ferrosonic".to_string())
+    fn desktop_entry(&self) -> impl Future<Output = fdo::Result<String>> + Send {
+        ready(Ok("ferrosonic".to_string()))
     }
 
-    async fn supported_uri_schemes(&self) -> fdo::Result<Vec<String>> {
-        Ok(vec!["http".to_string(), "https".to_string()])
+    fn supported_uri_schemes(&self) -> impl Future<Output = fdo::Result<Vec<String>>> + Send {
+        ready(Ok(vec!["http".to_string(), "https".to_string()]))
     }
 
-    async fn supported_mime_types(&self) -> fdo::Result<Vec<String>> {
-        Ok(vec![
+    fn supported_mime_types(&self) -> impl Future<Output = fdo::Result<Vec<String>>> + Send {
+        ready(Ok(vec![
             "audio/mpeg".to_string(),
             "audio/flac".to_string(),
             "audio/ogg".to_string(),
             "audio/wav".to_string(),
             "audio/x-wav".to_string(),
-        ])
+        ]))
     }
 }
 
 impl PlayerInterface for MprisPlayer {
-    async fn next(&self) -> fdo::Result<()> {
+    fn next(&self) -> impl Future<Output = fdo::Result<()>> + Send {
         self.fire(DaemonRequest::Next);
-        Ok(())
+        ready(Ok(()))
     }
 
-    async fn previous(&self) -> fdo::Result<()> {
+    fn previous(&self) -> impl Future<Output = fdo::Result<()>> + Send {
         self.fire(DaemonRequest::Previous);
-        Ok(())
+        ready(Ok(()))
     }
 
-    async fn pause(&self) -> fdo::Result<()> {
+    fn pause(&self) -> impl Future<Output = fdo::Result<()>> + Send {
         self.fire(DaemonRequest::Pause);
-        Ok(())
+        ready(Ok(()))
     }
 
-    async fn play_pause(&self) -> fdo::Result<()> {
+    fn play_pause(&self) -> impl Future<Output = fdo::Result<()>> + Send {
         self.fire(DaemonRequest::TogglePause);
-        Ok(())
+        ready(Ok(()))
     }
 
-    async fn stop(&self) -> fdo::Result<()> {
+    fn stop(&self) -> impl Future<Output = fdo::Result<()>> + Send {
         self.fire(DaemonRequest::Stop);
-        Ok(())
+        ready(Ok(()))
     }
 
-    async fn play(&self) -> fdo::Result<()> {
+    fn play(&self) -> impl Future<Output = fdo::Result<()>> + Send {
         self.fire(DaemonRequest::Resume);
-        Ok(())
+        ready(Ok(()))
     }
 
     // i64 micros->f64: precision loss only past 2^52us (~142yr); irrelevant for a seek offset.
     #[allow(clippy::cast_precision_loss)]
-    async fn seek(&self, offset: Time) -> fdo::Result<()> {
+    fn seek(&self, offset: Time) -> impl Future<Output = fdo::Result<()>> + Send {
         let offset_secs = offset.as_micros() as f64 / 1_000_000.0;
         self.fire(DaemonRequest::SeekRelative(offset_secs));
-        Ok(())
+        ready(Ok(()))
     }
 
     // i64 micros->f64: precision loss only past 2^52us (~142yr); irrelevant for a track position.
     #[allow(clippy::cast_precision_loss)]
-    async fn set_position(&self, _track_id: TrackId, position: Time) -> fdo::Result<()> {
+    fn set_position(
+        &self,
+        _track_id: TrackId,
+        position: Time,
+    ) -> impl Future<Output = fdo::Result<()>> + Send {
         let position_secs = position.as_micros() as f64 / 1_000_000.0;
         self.fire(DaemonRequest::Seek(position_secs));
-        Ok(())
+        ready(Ok(()))
     }
 
-    async fn open_uri(&self, _uri: String) -> fdo::Result<()> {
-        Ok(())
+    fn open_uri(&self, _uri: String) -> impl Future<Output = fdo::Result<()>> + Send {
+        ready(Ok(()))
     }
 
     async fn playback_status(&self) -> fdo::Result<PlaybackStatus> {
@@ -279,28 +284,28 @@ impl PlayerInterface for MprisPlayer {
         })
     }
 
-    async fn loop_status(&self) -> fdo::Result<LoopStatus> {
-        Ok(LoopStatus::None)
+    fn loop_status(&self) -> impl Future<Output = fdo::Result<LoopStatus>> + Send {
+        ready(Ok(LoopStatus::None))
     }
 
-    async fn set_loop_status(&self, _loop_status: LoopStatus) -> Result<()> {
-        Ok(())
+    fn set_loop_status(&self, _loop_status: LoopStatus) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
     }
 
-    async fn rate(&self) -> fdo::Result<PlaybackRate> {
-        Ok(1.0)
+    fn rate(&self) -> impl Future<Output = fdo::Result<PlaybackRate>> + Send {
+        ready(Ok(1.0))
     }
 
-    async fn set_rate(&self, _rate: PlaybackRate) -> Result<()> {
-        Ok(())
+    fn set_rate(&self, _rate: PlaybackRate) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
     }
 
-    async fn shuffle(&self) -> fdo::Result<bool> {
-        Ok(false)
+    fn shuffle(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(false))
     }
 
-    async fn set_shuffle(&self, _shuffle: bool) -> Result<()> {
-        Ok(())
+    fn set_shuffle(&self, _shuffle: bool) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
     }
 
     async fn metadata(&self) -> fdo::Result<Metadata> {
@@ -350,10 +355,10 @@ impl PlayerInterface for MprisPlayer {
 
     // f64->i32 `as` saturates; volume is the 0.0..=1.0 MPRIS range, so 0..=100.
     #[allow(clippy::cast_possible_truncation)]
-    async fn set_volume(&self, volume: Volume) -> Result<()> {
+    fn set_volume(&self, volume: Volume) -> impl Future<Output = Result<()>> + Send {
         let volume_int = (volume * 100.0) as i32;
         self.fire(DaemonRequest::SetVolume(volume_int));
-        Ok(())
+        ready(Ok(()))
     }
 
     // f64->i64 `as` saturates; position*1e6 micros is bounded by track length.
@@ -365,12 +370,12 @@ impl PlayerInterface for MprisPlayer {
         ))
     }
 
-    async fn minimum_rate(&self) -> fdo::Result<PlaybackRate> {
-        Ok(1.0)
+    fn minimum_rate(&self) -> impl Future<Output = fdo::Result<PlaybackRate>> + Send {
+        ready(Ok(1.0))
     }
 
-    async fn maximum_rate(&self) -> fdo::Result<PlaybackRate> {
-        Ok(1.0)
+    fn maximum_rate(&self) -> impl Future<Output = fdo::Result<PlaybackRate>> + Send {
+        ready(Ok(1.0))
     }
 
     async fn can_go_next(&self) -> fdo::Result<bool> {
@@ -388,16 +393,16 @@ impl PlayerInterface for MprisPlayer {
         Ok(!ds.queue.is_empty())
     }
 
-    async fn can_pause(&self) -> fdo::Result<bool> {
-        Ok(true)
+    fn can_pause(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(true))
     }
 
-    async fn can_seek(&self) -> fdo::Result<bool> {
-        Ok(true)
+    fn can_seek(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(true))
     }
 
-    async fn can_control(&self) -> fdo::Result<bool> {
-        Ok(true)
+    fn can_control(&self) -> impl Future<Output = fdo::Result<bool>> + Send {
+        ready(Ok(true))
     }
 }
 
@@ -496,7 +501,7 @@ pub trait PropertySink: Sync {
     fn player(&self) -> &MprisPlayer;
 
     /// Announce `props` as changed to MPRIS clients.
-    fn push(&self, props: Vec<Property>) -> impl std::future::Future<Output = Result<()>> + Send;
+    fn push(&self, props: Vec<Property>) -> impl Future<Output = Result<()>> + Send;
 }
 
 impl PropertySink for Server<MprisPlayer> {

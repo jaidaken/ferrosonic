@@ -2,6 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyhow::Context;
 use clap::Parser;
 use futures::FutureExt;
 use tracing::info;
@@ -9,10 +10,11 @@ use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 use ferrosonic::app::spawn_daemon::spawn_and_wait;
 use ferrosonic::app::App;
-use ferrosonic::config::paths::config_dir;
+use ferrosonic::config::paths::{chosen_config_file, config_dir, config_file, set_config_file};
 use ferrosonic::config::Config;
+use ferrosonic::error::ConfigError;
 use ferrosonic::ipc::path::socket_path;
-use ferrosonic::ipc::SocketClient;
+use ferrosonic::ipc::{DaemonClient, DaemonRequest, DaemonResponse, SocketClient};
 
 const DAEMON_SPAWN_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -20,6 +22,7 @@ const DAEMON_SPAWN_TIMEOUT: Duration = Duration::from_secs(2);
 #[command(name = "ferrosonic")]
 #[command(author, version, about, long_about = None)]
 struct Args {
+    /// Use this config file, for reads and saves, instead of the default one.
     #[arg(short, long, value_name = "FILE")]
     config: Option<PathBuf>,
 
@@ -107,14 +110,43 @@ fn install_daemon_panic_hook() {
 fn load_config(path: Option<&std::path::Path>) -> anyhow::Result<Config> {
     if let Some(path) = path {
         info!("Loading config from {}", path.display());
-        Ok(Config::load_from_file(path)?)
+        set_config_file(path).with_context(|| format!("cannot open {}", path.display()))?;
     } else {
         info!("Loading default config");
-        Ok(Config::load_default().unwrap_or_else(|e| {
-            info!("No config found ({}), using defaults", e);
-            Config::new()
-        }))
     }
+    match Config::load_default() {
+        Ok(config) => Ok(config),
+        Err(ConfigError::NotFound { path }) => {
+            info!("No config found at {}, using defaults", path);
+            Ok(Config::new())
+        }
+        // Defaults here would look like a lost setup, so stop and name the fault.
+        Err(e) => {
+            tracing::error!("Config not loaded: {}", e);
+            let path = config_file().unwrap_or_default();
+            Err(e).with_context(|| format!("cannot use the config file {}", path.display()))
+        }
+    }
+}
+
+/// Fail when the daemon that already runs uses another file than `chosen`.
+async fn check_daemon_config(
+    client: &SocketClient,
+    chosen: &std::path::Path,
+) -> anyhow::Result<()> {
+    let DaemonResponse::Snapshot(state) = client.request(DaemonRequest::Snapshot).await? else {
+        anyhow::bail!("unexpected reply from the daemon");
+    };
+    let used = state
+        .config_path
+        .map(|p| p.canonicalize().unwrap_or(p))
+        .context("the daemon that runs now is too old for --config; stop it first")?;
+    anyhow::ensure!(
+        used == chosen,
+        "a daemon already runs with {}; stop it first, or add --standalone",
+        used.display()
+    );
+    Ok(())
 }
 
 #[tokio::main]
@@ -152,6 +184,9 @@ async fn main() -> anyhow::Result<()> {
         let path = socket_path();
         if let Some(client) = connect_or_spawn(&path).await {
             info!("Connected to the daemon at {}", path.display());
+            if let Some(chosen) = chosen_config_file() {
+                check_daemon_config(&client, &chosen).await?;
+            }
             App::with_remote_client(client, config)
         } else {
             let daemon_log = config_dir()

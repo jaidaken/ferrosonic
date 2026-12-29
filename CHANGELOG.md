@@ -54,6 +54,20 @@
   to the value found at start, which could be an old lock. It now always
   releases its own lock, and never one that another program set.
 
+- **"Data refreshed" appears only when the server sent the data.** A failed
+  playlist or library-list load now shows an error too.
+
+- **A syntax error in `config.toml` stops the start** and names the file and the
+  line. Ferrosonic used to start with default settings, as if nothing was set up.
+
+- **`--config FILE` works in full.** The background daemon uses the file, and
+  settings are saved to it. If a daemon already runs with another file, the
+  start stops and says so.
+
+- **A server save no longer blocks playback control** while the keychain waits
+  for you to unlock it. If the save fails, the `PasswordFile` gets its old
+  content back.
+
 - **A cava that stops later clears its pane** instead of leaving frozen bars.
 
 ### Changed

@@ -41,8 +41,13 @@ pub enum ConfigError {
     },
 
     /// Config file is not valid TOML.
-    #[error("Failed to parse config: {0}")]
-    Parse(#[from] toml::de::Error),
+    #[error("Failed to parse config, line {line}: {message}")]
+    Parse {
+        /// Line of the first error, from 1.
+        line: usize,
+        /// What is wrong. Never the text of the line, which can hold the password.
+        message: String,
+    },
 
     /// Config text could not be opened for editing.
     #[error("Failed to edit config: {0}")]

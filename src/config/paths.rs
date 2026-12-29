@@ -9,9 +9,32 @@ pub fn config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|p| p.join("ferrosonic"))
 }
 
-/// Path of `config.toml` under the XDG config dir.
+/// File named with `--config`; set once at start.
+static CONFIG_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Use `path` as the config file of this process and of a daemon it starts.
+///
+/// # Errors
+/// Returns an error if `path` cannot be resolved to an existing file.
+pub fn set_config_file(path: &std::path::Path) -> std::io::Result<()> {
+    CONFIG_FILE
+        .set(path.canonicalize()?)
+        .map_err(|_| std::io::Error::other("the config file is already set"))
+}
+
+/// The file set with `set_config_file`, if any.
+#[must_use]
+pub fn chosen_config_file() -> Option<PathBuf> {
+    CONFIG_FILE.get().cloned()
+}
+
+/// Path of the config file: the one chosen with `--config`, else `config.toml`
+/// under the XDG config dir.
 #[must_use]
 pub fn config_file() -> Option<PathBuf> {
+    if let Some(chosen) = CONFIG_FILE.get() {
+        return Some(chosen.clone());
+    }
     config_dir().map(|p| p.join("config.toml"))
 }
 

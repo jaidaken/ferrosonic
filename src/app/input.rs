@@ -126,8 +126,6 @@ impl App {
         let global = keymap.global_action(&key);
         let is_page_key = global.is_some_and(Action::is_page_switch);
         let is_function_key = is_page_key && !matches!(key.code, KeyCode::Char(_));
-        let is_digit_page_key = is_page_key && !is_function_key;
-        let mut revert_unsaved_edits = is_function_key;
         if !is_function_key {
             let is_server_text_field =
                 state.client.page == Page::Server && state.client.server_state.selected_field <= 2;
@@ -151,9 +149,8 @@ impl App {
                     _ => Ok(()),
                 };
             }
-            revert_unsaved_edits = is_digit_page_key;
         }
-        if revert_unsaved_edits {
+        if is_page_key {
             if state.client.page == Page::Server {
                 let cfg = state.daemon.config.clone();
                 state.client.server_state.base_url = cfg.base_url;

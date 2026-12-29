@@ -715,7 +715,7 @@ impl Config {
         }
 
         let contents = std::fs::read_to_string(path)?;
-        let mut config: Self = toml::from_str(&contents)?;
+        let mut config = Self::parse(&contents)?;
         config.migrate();
         config.resolve_password();
         for line in &config.queue_filter {
@@ -867,7 +867,7 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return self.save_to_file(&path),
             Err(e) => return Err(e.into()),
         };
-        let mut file: Self = toml::from_str(&contents)?;
+        let mut file = Self::parse(&contents)?;
         let mut doc: toml_edit::DocumentMut = contents.parse()?;
         if file.config_version < CONFIG_VERSION {
             let before = file.on_disk_doc()?;
@@ -879,6 +879,16 @@ impl Config {
         atomic_write_bytes_private(&path, doc.to_string().as_bytes())?;
         info!("Config changes saved to {}", path.display());
         Ok(())
+    }
+
+    fn parse(contents: &str) -> Result<Self, ConfigError> {
+        toml::from_str(contents).map_err(|e| ConfigError::Parse {
+            line: e
+                .span()
+                .and_then(|span| contents.get(..span.start))
+                .map_or(1, |before| before.matches('\n').count() + 1),
+            message: e.message().to_string(),
+        })
     }
 
     fn on_disk_doc(&self) -> Result<toml_edit::DocumentMut, ConfigError> {
