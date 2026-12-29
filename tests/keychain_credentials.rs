@@ -4,6 +4,7 @@
 
 mod common;
 
+use ferrosonic::io_util::atomic_write_bytes;
 use std::sync::Arc;
 
 use ferrosonic::config::Config;
@@ -85,9 +86,10 @@ fn resolution_reads_password_from_keychain_when_marker_set() {
 
     let dir = common::tempdir();
     let path = dir.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &path,
-        "BaseURL = \"https://nav.example\"\nUsername = \"carol\"\nPasswordKeyring = true\n",
+        "BaseURL = \"https://nav.example\"\nUsername = \"carol\"\nPasswordKeyring = true\n"
+            .as_bytes(),
     )
     .unwrap();
 
@@ -103,9 +105,10 @@ fn resolution_clears_password_when_marker_set_but_keychain_empty() {
 
     let dir = common::tempdir();
     let path = dir.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &path,
-        "BaseURL = \"https://nav.example\"\nUsername = \"nobody\"\nPasswordKeyring = true\n",
+        "BaseURL = \"https://nav.example\"\nUsername = \"nobody\"\nPasswordKeyring = true\n"
+            .as_bytes(),
     )
     .unwrap();
 

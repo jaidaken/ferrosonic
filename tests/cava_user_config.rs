@@ -3,7 +3,7 @@
 mod common;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ferrosonic::app::event_source::ChannelEventSource;
@@ -42,8 +42,11 @@ async fn app(home: &Path, view: CavaView) -> App {
 }
 
 /// Turn cava on from Settings and run the event loop until it draws, then for `settle`. Returns the
-/// notification on screen before `q`, which clears it.
-async fn run_cava(app: &mut App, settle: Duration) -> Result<String, Box<dyn std::error::Error>> {
+/// last problem reported, noted when it appears: a notification leaves the screen after 2 s.
+async fn run_cava(
+    app: &mut App,
+    settle: Duration,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
     let (tx, mut source) = ChannelEventSource::new();
     let client_state = app.client_state.clone();
@@ -51,26 +54,21 @@ async fn run_cava(app: &mut App, settle: Duration) -> Result<String, Box<dyn std
         tx.send(press(KeyCode::F(6))).await?;
         tx.send(press(KeyCode::Right)).await?;
         // Bounded wait for the first frame or report; a loaded machine is slow.
-        for _ in 0..100 {
+        let first_by = Instant::now() + Duration::from_secs(10);
+        let mut settled_at = None;
+        let mut problem = None;
+        while settled_at.unwrap_or(first_by) > Instant::now() {
             tokio::time::sleep(Duration::from_millis(50)).await;
             let cs = client_state.read().await;
-            let reported = cs
-                .notification
-                .as_ref()
-                .is_some_and(|n| n.message != "Cava: On");
-            if reported || !cs.cava_screen.is_empty() {
-                break;
+            if let Some(n) = cs.notification.as_ref().filter(|n| n.is_error) {
+                problem = Some(n.message.clone());
+            }
+            if settled_at.is_none() && (problem.is_some() || !cs.cava_screen.is_empty()) {
+                settled_at = Some(Instant::now() + settle);
             }
         }
-        tokio::time::sleep(settle).await;
-        let note = client_state
-            .read()
-            .await
-            .notification
-            .as_ref()
-            .map_or_else(String::new, |n| n.message.clone());
         tx.send(press(KeyCode::Char('q'))).await?;
-        Ok::<String, Box<dyn std::error::Error>>(note)
+        Ok::<Option<String>, Box<dyn std::error::Error>>(problem)
     };
     let (sent, ran) = tokio::time::timeout(Duration::from_secs(20), async {
         tokio::join!(keys, app.run_with_source(&mut terminal, &mut source))
@@ -102,7 +100,10 @@ async fn a_refused_cava_config_is_reported_and_cava_restarts_without_it() -> R {
     let mut app = app(home.path(), CavaView::default()).await;
     let ran = run_cava(&mut app, Duration::from_millis(1500)).await;
     std::env::set_var("PATH", path);
-    assert_eq!(ran?, "Your cava config was ignored: syntax error");
+    assert_eq!(
+        ran?.as_deref(),
+        Some("Your cava config was ignored: syntax error")
+    );
     assert!(screen_text(&app).await.contains("BARS"), "cava runs again");
     let cs = app.client_state.read().await;
     assert_eq!(
@@ -134,7 +135,7 @@ async fn a_cava_that_always_fails_does_not_blame_the_users_config() -> R {
     let mut app = app(home.path(), CavaView::default()).await;
     let ran = run_cava(&mut app, Duration::from_millis(1500)).await;
     std::env::set_var("PATH", path);
-    assert_eq!(ran?, "Cava exited: no audio");
+    assert_eq!(ran?.as_deref(), Some("Cava exited: no audio"));
 
     // The next key press reads the config again, because it was never at fault.
     app.handle_event(press(KeyCode::Down)).await?;
@@ -177,8 +178,8 @@ async fn a_real_cava_accepts_every_orientation_channel_and_axes_combination() ->
     // Control: a config cava does refuse must show up within the same wait.
     write_user_config(home.path(), "[color]\ntheme = 'missing'\n")?;
     let mut refused = app(home.path(), CavaView::default()).await;
-    let note = run_cava(&mut refused, Duration::from_millis(250)).await?;
-    assert_ne!(note, "Cava: On");
+    let problem = run_cava(&mut refused, Duration::from_millis(250)).await?;
+    assert!(problem.is_some(), "a refused config must be reported");
 
     write_user_config(
         home.path(),
@@ -196,8 +197,8 @@ async fn a_real_cava_accepts_every_orientation_channel_and_axes_combination() ->
                 };
                 view.set(CavaOption::Orientation, Some(orientation));
                 let mut app = app(home.path(), view).await;
-                let note = run_cava(&mut app, Duration::from_millis(250)).await?;
-                assert_eq!(note, "Cava: On", "{view:?}");
+                let problem = run_cava(&mut app, Duration::from_millis(250)).await?;
+                assert_eq!(problem, None, "{view:?}");
                 assert!(!screen_text(&app).await.is_empty(), "{view:?} drew nothing");
             }
         }

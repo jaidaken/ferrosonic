@@ -1,6 +1,7 @@
 //! ferrosonicd binary smoke test: starts, binds socket, accepts Ping, exits cleanly.
 
 mod common;
+use ferrosonic::io_util::atomic_write_bytes;
 use std::time::Duration;
 
 use ferrosonic::ipc::client::DaemonClient;
@@ -16,9 +17,9 @@ async fn ferrosonicd_binary_boots_serves_socket_and_responds_to_ping() {
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_path = socket_dir.join("ferrosonicd.sock");
 
-    std::fs::write(
-        config_dir.path().join("config.toml"),
-        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = true\n",
+    atomic_write_bytes(
+        &config_dir.path().join("config.toml"),
+        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = true\n".as_bytes(),
     )
     .unwrap();
 

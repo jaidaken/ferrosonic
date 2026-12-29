@@ -2,13 +2,14 @@
 
 mod common;
 use ferrosonic::config::Config;
+use ferrosonic::io_util::atomic_write_bytes;
 
 #[test]
 fn fuzz_config_load_never_panics() {
     bolero::check!().for_each(|input: &[u8]| {
         let dir = common::tempdir();
         let path = dir.path().join("fuzz.toml");
-        std::fs::write(&path, input).expect("write fuzz input to tempfile");
+        atomic_write_bytes(&path, input).expect("write fuzz input to tempfile");
         let _ = Config::load_from_file(&path);
     });
 }

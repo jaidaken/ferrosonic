@@ -176,7 +176,10 @@ fn bars_always_fit_the_pane() {
                         let len = if matches!(opt, 2 | 3 | 5) { h } else { w };
                         let used = l.bands * l.bar_width + (l.bands - 1) * l.bar_spacing;
                         assert!(l.bands >= 1 && used <= len, "{l:?} in {w}x{h}");
-                        assert!(!stereo || l.bands == 1 || l.bands % 2 == 0, "{l:?}");
+                        assert!(
+                            !stereo || l.bands == 1 || l.bands.is_multiple_of(2),
+                            "{l:?}"
+                        );
                     }
                 }
             }

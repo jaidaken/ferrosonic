@@ -2,6 +2,7 @@
 
 mod common;
 use assert_cmd::Command;
+use ferrosonic::io_util::atomic_write_bytes;
 use predicates::{str::contains, Predicate};
 use serial_test::serial;
 
@@ -53,9 +54,10 @@ fn ferrosonic_explicit_config_flag_is_accepted() {
     let config_dir = common::tempdir();
     let runtime_dir = common::tempdir();
     let cfg = config_dir.path().join("custom.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &cfg,
-        "BaseURL = \"http://127.0.0.1:1\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = false\n",
+        "BaseURL = \"http://127.0.0.1:1\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = false\n"
+            .as_bytes(),
     )
     .unwrap();
 

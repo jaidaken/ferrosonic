@@ -1,6 +1,7 @@
 //! Theme loading + seeding via the user's themes directory.
 
 mod common;
+use ferrosonic::io_util::atomic_write_bytes;
 use ferrosonic::ui::theme::{load_themes, seed_default_themes, ThemeData};
 use serial_test::serial;
 
@@ -55,7 +56,11 @@ fn corrupt_theme_toml_is_logged_and_skipped() {
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
     let themes_dir = dir.path().join("themes");
     std::fs::create_dir_all(&themes_dir).unwrap();
-    std::fs::write(themes_dir.join("broken.toml"), "[[ this is not toml").unwrap();
+    atomic_write_bytes(
+        &themes_dir.join("broken.toml"),
+        "[[ this is not toml".as_bytes(),
+    )
+    .unwrap();
 
     let themes = load_themes();
     assert!(

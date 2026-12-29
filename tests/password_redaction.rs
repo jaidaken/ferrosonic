@@ -160,8 +160,10 @@ async fn ipc_frame_test_server_connection_round_trips_plaintext() {
 
 #[test]
 fn config_debug_masks_resolved_password() {
-    let mut c = ferrosonic::config::Config::default();
-    c.password = Secret::from_string("hunter2".to_string());
+    let c = ferrosonic::config::Config {
+        password: Secret::from_string("hunter2".to_string()),
+        ..Default::default()
+    };
     let d = format!("{:?}", c);
     assert!(
         !d.contains("hunter2"),
@@ -173,8 +175,10 @@ fn config_debug_masks_resolved_password() {
 
 #[test]
 fn server_state_debug_masks_password() {
-    let mut s = ferrosonic::app::state::ServerState::default();
-    s.password = Secret::from_string("hunter2".to_string());
+    let s = ferrosonic::app::state::ServerState {
+        password: Secret::from_string("hunter2".to_string()),
+        ..Default::default()
+    };
     let d = format!("{:?}", s);
     assert!(
         !d.contains("hunter2"),

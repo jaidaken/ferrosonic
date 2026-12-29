@@ -68,10 +68,11 @@ fn pl(id: &str) -> Playlist {
 }
 
 fn bare_song(id: &str, title: &str) -> Child {
-    let mut s = Child::default();
-    s.id = id.into();
-    s.title = title.into();
-    s
+    Child {
+        id: id.into(),
+        title: title.into(),
+        ..Child::default()
+    }
 }
 
 // === original: tree filter + unified search ===

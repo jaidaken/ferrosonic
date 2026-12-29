@@ -249,14 +249,19 @@ mod fault_injection_tests {
         open_and_sync_dir: Vec<PathBuf>,
     }
 
+    #[derive(PartialEq)]
+    enum Step {
+        CreateDirAll,
+        WriteThenSync,
+        Rename,
+        RemoveFile,
+        OpenAndSyncDir,
+    }
+
     #[derive(Default)]
     struct FailingFs {
         calls: RefCell<Calls>,
-        fail_create_dir_all: bool,
-        fail_write_then_sync: bool,
-        fail_rename: bool,
-        fail_remove_file: bool,
-        fail_open_and_sync_dir: bool,
+        fail: Option<Step>,
         path_exists_response: bool,
     }
 
@@ -266,7 +271,7 @@ mod fault_injection_tests {
                 .borrow_mut()
                 .create_dir_all
                 .push(path.to_path_buf());
-            if self.fail_create_dir_all {
+            if self.fail == Some(Step::CreateDirAll) {
                 Err(io::Error::other("synthetic create_dir_all"))
             } else {
                 Ok(())
@@ -281,7 +286,7 @@ mod fault_injection_tests {
                 .borrow_mut()
                 .write_then_sync
                 .push((path.to_path_buf(), body.to_vec()));
-            if self.fail_write_then_sync {
+            if self.fail == Some(Step::WriteThenSync) {
                 Err(io::Error::other("synthetic write_then_sync"))
             } else {
                 Ok(())
@@ -292,7 +297,7 @@ mod fault_injection_tests {
                 .borrow_mut()
                 .rename
                 .push((from.to_path_buf(), to.to_path_buf()));
-            if self.fail_rename {
+            if self.fail == Some(Step::Rename) {
                 Err(io::Error::other("synthetic rename"))
             } else {
                 Ok(())
@@ -303,7 +308,7 @@ mod fault_injection_tests {
                 .borrow_mut()
                 .remove_file_if_exists
                 .push(path.to_path_buf());
-            if self.fail_remove_file {
+            if self.fail == Some(Step::RemoveFile) {
                 Err(io::Error::other("synthetic remove"))
             } else {
                 Ok(())
@@ -314,7 +319,7 @@ mod fault_injection_tests {
                 .borrow_mut()
                 .open_and_sync_dir
                 .push(path.to_path_buf());
-            if self.fail_open_and_sync_dir {
+            if self.fail == Some(Step::OpenAndSyncDir) {
                 Err(io::Error::other("synthetic fsync"))
             } else {
                 Ok(())
@@ -334,7 +339,7 @@ mod fault_injection_tests {
     #[test]
     fn fsync_parent_dir_still_invokes_fsync_even_when_open_fails() {
         let fs = FailingFs {
-            fail_open_and_sync_dir: true,
+            fail: Some(Step::OpenAndSyncDir),
             ..FailingFs::default()
         };
         fsync_parent_dir_with_fs(&fs, Path::new("/tmp/some/file.txt"));
@@ -398,21 +403,21 @@ mod fault_injection_tests {
     fn atomic_write_propagates_create_dir_failure() {
         let fs = FailingFs {
             path_exists_response: false,
-            fail_create_dir_all: true,
+            fail: Some(Step::CreateDirAll),
             ..FailingFs::default()
         };
         let err = atomic_write_bytes_with_fs(&fs, Path::new("/etc/a.toml"), b"x").unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Other);
         let calls = fs.calls.borrow();
-        assert!(calls.write_then_sync.is_empty());
-        assert!(calls.rename.is_empty());
+        assert_eq!(calls.write_then_sync, []);
+        assert_eq!(calls.rename, []);
     }
 
     #[test]
     fn atomic_write_propagates_write_failure_and_cleans_tmp() {
         let fs = FailingFs {
             path_exists_response: true,
-            fail_write_then_sync: true,
+            fail: Some(Step::WriteThenSync),
             ..FailingFs::default()
         };
         let err = atomic_write_bytes_with_fs(&fs, Path::new("/etc/a.toml"), b"x").unwrap_err();
@@ -434,7 +439,7 @@ mod fault_injection_tests {
     fn atomic_write_propagates_rename_failure_and_cleans_tmp() {
         let fs = FailingFs {
             path_exists_response: true,
-            fail_rename: true,
+            fail: Some(Step::Rename),
             ..FailingFs::default()
         };
         let err = atomic_write_bytes_with_fs(&fs, Path::new("/etc/a.toml"), b"x").unwrap_err();

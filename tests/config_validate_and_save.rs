@@ -3,6 +3,7 @@
 mod common;
 use ferrosonic::config::Config;
 use ferrosonic::error::ConfigError;
+use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
 
 #[test]
@@ -87,13 +88,14 @@ fn save_default_writes_to_config_dir_override() {
 fn password_file_with_tilde_when_home_unset_keeps_literal_path() {
     let tmp = common::tempdir();
     let cfg_path = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &cfg_path,
         r#"BaseURL = "https://x"
 Username = "u"
 Password = "fallback"
 PasswordFile = "~/never-resolved.txt"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     let original_home = std::env::var_os("HOME");

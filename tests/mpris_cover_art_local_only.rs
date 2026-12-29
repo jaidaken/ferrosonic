@@ -43,7 +43,7 @@ async fn metadata_getter_never_carries_a_signed_server_url() {
     let md = player.metadata().await.expect("metadata");
 
     assert_eq!(
-        md.art_url().map(String::from),
+        md.art_url(),
         None,
         "with no local cover yet the getter publishes no art URL"
     );
@@ -61,12 +61,7 @@ async fn cover_the_server_cannot_supply_publishes_no_art_url() {
 
     assert_eq!(player.cover_file_uri("al-gone").await, None);
     assert_eq!(
-        player
-            .metadata()
-            .await
-            .expect("metadata")
-            .art_url()
-            .map(String::from),
+        player.metadata().await.expect("metadata").art_url(),
         None,
         "an empty reply must not become an empty cover file"
     );
@@ -93,7 +88,7 @@ async fn cover_reaches_mpris_as_a_local_file_fetched_by_the_daemon() {
 
     let path = uri.strip_prefix("file://").expect("a file:// URI");
     assert_eq!(std::fs::read(path).expect("cover file readable"), png);
-    assert_eq!(md.art_url().map(String::from), Some(uri));
+    assert_eq!(md.art_url(), Some(uri));
     let clients: Vec<String> = td
         .fake_subsonic
         .received_requests()

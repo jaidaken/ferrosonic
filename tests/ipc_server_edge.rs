@@ -2,6 +2,7 @@
 
 mod common;
 
+use ferrosonic::io_util::atomic_write_bytes;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ async fn wait_for_socket(path: &std::path::Path, ms: u64) -> bool {
 async fn stale_socket_file_is_replaced_on_bind() {
     let td = TestDaemon::new().await;
     let socket = td.config_dir.path().join("stale.sock");
-    std::fs::write(&socket, b"not actually a socket").unwrap();
+    atomic_write_bytes(&socket, b"not actually a socket").unwrap();
     assert!(socket.exists());
 
     let core = td.core.clone();

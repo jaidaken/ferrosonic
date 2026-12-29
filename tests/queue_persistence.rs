@@ -4,6 +4,7 @@ mod common;
 
 use common::{song, songs};
 use ferrosonic::daemon::persistence::QueueSnapshot;
+use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
 
 #[tokio::test]
@@ -40,7 +41,7 @@ async fn load_with_no_file_returns_none() {
 async fn load_with_corrupt_json_returns_none() {
     let dir = common::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
-    std::fs::write(dir.path().join("queue.json"), b"{not valid json").unwrap();
+    atomic_write_bytes(&dir.path().join("queue.json"), b"{not valid json").unwrap();
 
     let r = QueueSnapshot::load();
     assert!(r.is_none(), "corrupt JSON must not crash the loader");

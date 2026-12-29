@@ -2,6 +2,7 @@
 
 mod common;
 use ferrosonic::config::Config;
+use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
 use std::io::Write;
 
@@ -10,9 +11,9 @@ use std::io::Write;
 fn ferrosonic_password_env_wins_over_inline_and_file() {
     let tmp = common::tempdir();
     let pwfile = tmp.path().join("pw.txt");
-    std::fs::write(&pwfile, "file-password").unwrap();
+    atomic_write_bytes(&pwfile, "file-password".as_bytes()).unwrap();
     let config_path = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &config_path,
         format!(
             r#"BaseURL = "https://x"
@@ -21,7 +22,8 @@ Password = "inline-password"
 PasswordFile = "{}"
 "#,
             pwfile.display()
-        ),
+        )
+        .as_bytes(),
     )
     .unwrap();
     std::env::set_var("FERROSONIC_PASSWORD", "env-wins");
@@ -35,9 +37,9 @@ PasswordFile = "{}"
 fn password_file_wins_over_inline_when_no_env() {
     let tmp = common::tempdir();
     let pwfile = tmp.path().join("pw.txt");
-    std::fs::write(&pwfile, "file-password\n").unwrap();
+    atomic_write_bytes(&pwfile, "file-password\n".as_bytes()).unwrap();
     let config_path = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &config_path,
         format!(
             r#"BaseURL = "https://x"
@@ -46,7 +48,8 @@ Password = "inline"
 PasswordFile = "{}"
 "#,
             pwfile.display()
-        ),
+        )
+        .as_bytes(),
     )
     .unwrap();
     std::env::remove_var("FERROSONIC_PASSWORD");
@@ -63,13 +66,14 @@ PasswordFile = "{}"
 fn password_file_unreadable_clears_inline_to_avoid_stale_credentials() {
     let tmp = common::tempdir();
     let config_path = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &config_path,
         r#"BaseURL = "https://x"
 Username = "u"
 Password = "fallback-inline"
 PasswordFile = "/nonexistent-file"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     std::env::remove_var("FERROSONIC_PASSWORD");
@@ -83,14 +87,15 @@ fn password_file_tilde_path_expands_to_home() {
     let tmp = common::tempdir();
     std::env::set_var("HOME", tmp.path());
     let pwfile = tmp.path().join("pw.txt");
-    std::fs::write(&pwfile, "tilde-resolved").unwrap();
+    atomic_write_bytes(&pwfile, "tilde-resolved".as_bytes()).unwrap();
     let config_path = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &config_path,
         r#"BaseURL = "https://x"
 Username = "u"
 PasswordFile = "~/pw.txt"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     std::env::remove_var("FERROSONIC_PASSWORD");
@@ -147,12 +152,13 @@ fn load_default_reads_existing_file() {
     let tmp = common::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let p = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &p,
         r#"BaseURL = "https://configured"
 Username = "user"
 Password = "pw"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     std::env::remove_var("FERROSONIC_PASSWORD");
@@ -197,12 +203,13 @@ fn is_configured_false_when_password_empty() {
 fn resolved_password_does_not_leak_plaintext_through_debug() {
     let tmp = common::tempdir();
     let p = tmp.path().join("c.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &p,
         r#"BaseURL = "https://x"
 Username = "u"
 Password = "super-secret-PW-123"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     std::env::remove_var("FERROSONIC_PASSWORD");
@@ -221,12 +228,13 @@ Password = "super-secret-PW-123"
 fn empty_ferrosonic_password_env_does_not_override() {
     let tmp = common::tempdir();
     let p = tmp.path().join("c.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &p,
         r#"BaseURL = ""
 Username = ""
 Password = "kept"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     std::env::set_var("FERROSONIC_PASSWORD", "");

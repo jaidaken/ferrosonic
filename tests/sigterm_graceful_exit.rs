@@ -1,6 +1,7 @@
 //! Real-process SIGTERM delivery to ferrosonicd.
 
 mod common;
+use ferrosonic::io_util::atomic_write_bytes;
 use std::time::Duration;
 
 #[tokio::test]
@@ -13,9 +14,9 @@ async fn ferrosonicd_exits_cleanly_on_sigterm() {
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_path = socket_dir.join("ferrosonicd.sock");
 
-    std::fs::write(
-        config_dir.path().join("config.toml"),
-        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = true\n",
+    atomic_write_bytes(
+        &config_dir.path().join("config.toml"),
+        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = true\n".as_bytes(),
     )
     .unwrap();
 
@@ -74,9 +75,9 @@ async fn ferrosonicd_exits_cleanly_on_sigint() {
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_path = socket_dir.join("ferrosonicd.sock");
 
-    std::fs::write(
-        config_dir.path().join("config.toml"),
-        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = true\n",
+    atomic_write_bytes(
+        &config_dir.path().join("config.toml"),
+        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\nDaemon = true\n".as_bytes(),
     )
     .unwrap();
 

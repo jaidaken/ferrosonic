@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ferrosonic::io_util::sweep_stale_tmp_files;
+use ferrosonic::io_util::{atomic_write_bytes, sweep_stale_tmp_files};
 
 fn backdate(path: &Path, secs_ago: u64) {
     let t = (SystemTime::now() - Duration::from_secs(secs_ago))
@@ -32,9 +32,9 @@ fn sweep_removes_only_old_matching_files() {
     let old = tmp.join(format!("{prefix}stale.dat"));
     let fresh = tmp.join(format!("{prefix}live.dat"));
     let other = tmp.join(format!("{prefix}keep.txt")); // wrong suffix
-    std::fs::write(&old, b"x").unwrap();
-    std::fs::write(&fresh, b"x").unwrap();
-    std::fs::write(&other, b"x").unwrap();
+    atomic_write_bytes(&old, b"x").unwrap();
+    atomic_write_bytes(&fresh, b"x").unwrap();
+    atomic_write_bytes(&other, b"x").unwrap();
     backdate(&old, 7200); // 2h old
     backdate(&other, 7200);
 

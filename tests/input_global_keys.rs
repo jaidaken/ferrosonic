@@ -56,10 +56,11 @@ fn key_mod(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
 }
 
 fn song(id: &str) -> Child {
-    let mut c = Child::default();
-    c.id = id.into();
-    c.title = id.into();
-    c
+    Child {
+        id: id.into(),
+        title: id.into(),
+        ..Child::default()
+    }
 }
 
 fn app_with(client: Arc<RecordingClient>) -> App {

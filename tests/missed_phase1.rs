@@ -7,6 +7,7 @@ use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::core::PlayMode;
+use ferrosonic::io_util::atomic_write_bytes;
 use ferrosonic::subsonic::models::Child;
 use ratatui::layout::Rect;
 use serial_test::serial;
@@ -272,7 +273,7 @@ fn ferrosonic_config_with_invalid_toml_returns_error() {
     let config_dir = common::tempdir();
     let runtime_dir = common::tempdir();
     let bad = config_dir.path().join("bad.toml");
-    std::fs::write(&bad, "[[ this is not valid toml = =").unwrap();
+    atomic_write_bytes(&bad, "[[ this is not valid toml = =".as_bytes()).unwrap();
 
     let bin = assert_cmd::cargo::cargo_bin("ferrosonic");
     let output = std::process::Command::new(&bin)
@@ -290,9 +291,9 @@ fn ferrosonic_config_with_invalid_toml_returns_error() {
 fn ferrosonic_standalone_flag_runs_without_daemon() {
     let config_dir = common::tempdir();
     let runtime_dir = common::tempdir();
-    std::fs::write(
-        config_dir.path().join("config.toml"),
-        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\n",
+    atomic_write_bytes(
+        &config_dir.path().join("config.toml"),
+        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\n".as_bytes(),
     )
     .unwrap();
 

@@ -1,5 +1,6 @@
 //! Every realistic clap flag permutation on both binaries.
 
+use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
 use std::process::Command;
 
@@ -64,9 +65,9 @@ fn ferrosonic_repeated_verbose_flags_errors_per_clap() {
 #[serial]
 fn ferrosonic_config_with_equals_form() {
     let cfg = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(
+    atomic_write_bytes(
         cfg.path(),
-        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\n",
+        "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\n".as_bytes(),
     )
     .unwrap();
     let output = Command::new(ferrosonic())

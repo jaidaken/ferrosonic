@@ -4,6 +4,7 @@
 
 mod common;
 
+use ferrosonic::io_util::atomic_write_bytes;
 use std::time::{Duration, SystemTime};
 
 use common::TestDaemon;
@@ -14,7 +15,7 @@ use serial_test::serial;
 async fn constructing_a_daemon_sweeps_a_stale_prebuffer_temp_file() {
     let unique = format!("{}-{}", std::process::id(), uniq_suffix());
     let path = std::env::temp_dir().join(format!("ferrosonic-prebuf-{unique}.dat"));
-    std::fs::write(&path, b"orphan").expect("write orphan temp file");
+    atomic_write_bytes(&path, b"orphan").expect("write orphan temp file");
     // Backdate past the 300s age gate so the sweep treats it as crash debris.
     let stale = SystemTime::now() - Duration::from_secs(600);
     std::fs::File::open(&path)

@@ -143,7 +143,7 @@ async fn metadata_never_carries_a_signed_server_url() {
     let snap = build_property_snapshot(&ds).await;
     let md = snap.metadata.unwrap();
     assert_eq!(
-        md.art_url().map(String::from),
+        md.art_url(),
         None,
         "the art URL is the local file the update path attaches, never a server URL"
     );

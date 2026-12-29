@@ -1,6 +1,7 @@
 //! ferrosonicd subprocess tests for verbose + configured paths.
 
 mod common;
+use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
 use std::process::Command;
 use std::time::Duration;
@@ -48,12 +49,13 @@ fn ferrosonicd_starts_with_verbose_and_writes_log() {
 fn ferrosonicd_starts_with_configured_subsonic_section() {
     let tmp = common::tempdir();
     let cfg_path = tmp.path().join("config.toml");
-    std::fs::write(
+    atomic_write_bytes(
         &cfg_path,
         r#"BaseURL = "http://127.0.0.1:1"
 Username = "u"
 Password = "p"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
     let mut child = ferrosonicd()
