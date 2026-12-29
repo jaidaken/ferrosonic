@@ -14,13 +14,12 @@ use crate::ipc::frame::{
     read_frame_lenient_with_cap, write_frame, Frame, FrameError, FrameRead, MAX_REQUEST_FRAME_BYTES,
 };
 use crate::ipc::path::ensure_parent_dir;
-use crate::ipc::protocol::DaemonEvent;
+use crate::ipc::protocol::{DaemonEvent, DaemonRequest, DaemonResponse};
 use crate::ipc::DaemonClient;
 
 const EVENT_FORWARD_CAPACITY: usize = 256;
 /// Close a connection that sends no frame for this long. Clients send a
-/// `Ping` every `PING_INTERVAL` (`socket_client.rs`, 15s), so this is 3
-/// missed keepalives; only a dead or wedged client trips it.
+/// `Ping` every `PING_INTERVAL` (`socket_client.rs`, 5s), so only a dead or wedged client trips it.
 const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Reserve two slots so the snapshot pair is sent atomically or not at all; partial sends would leave the client desynced.
@@ -225,6 +224,24 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
         }
     });
 
+    // One worker keeps a connection's requests in arrival order. The reader stays
+    // free to answer Ping, so a client can tell a slow request from a hung daemon.
+    let (req_tx, mut req_rx) =
+        tokio::sync::mpsc::channel::<(u64, DaemonRequest)>(EVENT_FORWARD_CAPACITY);
+    let worker_tx = writer_tx.clone();
+    let worker = tokio::spawn(async move {
+        while let Some((id, req)) = req_rx.recv().await {
+            let payload = dispatcher.request(req).await.map_err(|e| e.to_string());
+            if worker_tx
+                .send(Frame::Response { id, payload })
+                .await
+                .is_err()
+            {
+                debug!("Client left before the reply to request {}", id);
+            }
+        }
+    });
+
     loop {
         let read = match tokio::time::timeout(
             IDLE_TIMEOUT,
@@ -251,14 +268,21 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
         };
 
         match read {
+            FrameRead::Ok(Frame::Request {
+                id,
+                req: DaemonRequest::Ping,
+            }) => {
+                // A panic in a request ends the worker; close so the client sees it.
+                if worker.is_finished() {
+                    break;
+                }
+                let payload = Ok(DaemonResponse::Pong);
+                let _ = writer_tx.send(Frame::Response { id, payload }).await;
+            }
             FrameRead::Ok(Frame::Request { id, req }) => {
-                // Await inline so a single connection's requests are
-                // served in arrival order. Concurrent multi-client
-                // load is still handled by separate connection tasks.
-                let result = dispatcher.request(req).await;
-                let payload = result.map_err(|e| e.to_string());
-                let resp = Frame::Response { id, payload };
-                let _ = writer_tx.send(resp).await;
+                if req_tx.send((id, req)).await.is_err() {
+                    break;
+                }
             }
             FrameRead::Ok(Frame::Response { id, .. }) => {
                 warn!("Client sent a Response frame (id={}), ignoring", id);
@@ -290,6 +314,10 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
         }
     }
 
+    drop(req_tx);
+    if let Err(e) = worker.await {
+        error!("Request worker failed: {}", e);
+    }
     // Drop last writer_tx so writer_task ends.
     drop(writer_tx);
     let _ = event_task.await;

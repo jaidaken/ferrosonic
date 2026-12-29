@@ -41,6 +41,13 @@ async fn pause_releases_force_rate_pin() {
         s.now_playing.state = PlaybackState::Playing;
         s.now_playing.sample_rate = Some(44_100);
     }
+    td.core
+        .pipewire
+        .lock()
+        .await
+        .set_rate(44_100)
+        .await
+        .unwrap();
 
     timeout(OP, td.core.pause_playback())
         .await
@@ -49,7 +56,7 @@ async fn pause_releases_force_rate_pin() {
 
     assert_eq!(
         pw.force_rate_values(),
-        vec!["0".to_string()],
+        ["44100", "0"],
         "pause must clear the force-rate so other apps can use the device"
     );
 }
@@ -65,6 +72,13 @@ async fn stop_releases_force_rate_pin() {
         s.now_playing.state = PlaybackState::Playing;
         s.now_playing.sample_rate = Some(48_000);
     }
+    td.core
+        .pipewire
+        .lock()
+        .await
+        .set_rate(48_000)
+        .await
+        .unwrap();
 
     timeout(OP, td.core.stop_playback())
         .await
@@ -73,7 +87,7 @@ async fn stop_releases_force_rate_pin() {
 
     assert_eq!(
         pw.force_rate_values(),
-        vec!["0".to_string()],
+        ["48000", "0"],
         "stop must clear the PipeWire force-rate to 0"
     );
 }

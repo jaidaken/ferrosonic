@@ -11,6 +11,7 @@ call site.
 
 | # | Lock | Type | Field |
 |---|------|------|-------|
+| 0 | `apply_lock` | `Mutex<()>` | serialises `update_server_config` and `set_replay_gain` |
 | 1 | `state` | `RwLock<DaemonState>` | shared state machine, queue, library, now-playing |
 | 2 | `subsonic` | `RwLock<Option<SubsonicClient>>` | active Subsonic client (replaced on `update_server_config`) |
 | 3 | `mpv` | `Mutex<MpvController>` | mpv IPC controller |
@@ -23,8 +24,12 @@ call site.
 | 10 | `cover_art_cache` | `RwLock<LruCache<Vec<u8>>>` | bounded LRU of cover-art bytes |
 | 11 | `scrobble_state` | `Mutex<ScrobbleState>` | per-play scrobble tracking; never held with any other lock |
 
+`preloaded` (`std::sync::Mutex`) is a leaf: held for one read or write only.
+
 ## Standard idioms
 
+- `preload_next_track` and `replace_preload` hold `state` (read) until mpv has
+  the new entry, so the queue cannot move under the preload (locks 1 -> 2 -> 3).
 - `let client = self.subsonic.read().await.clone();` releases the
   `subsonic` lock immediately so subsequent `state.write()` can be
   taken without overlap.

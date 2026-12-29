@@ -8,7 +8,7 @@ It is a ground-up Rust rewrite of [Termsonic](https://git.sixfoisneuf.fr/termson
 
 ### Audio
 
-- **Bit-perfect output** - PipeWire switches the system sample rate to match the source (44.1, 48, 96, 192 kHz and others) and restores it on exit.
+- **Bit-perfect output** - PipeWire switches the system sample rate to match the source (44.1, 48, 96, 192 kHz and others) and releases it on pause, stop and exit.
 - **Gapless playback** - the next track is pre-buffered into mpv before the current one ends.
 - **Quality readout** - live sample rate, bit depth, codec, and channel layout.
 - **Visualizer** - built-in cava pane with theme-matched gradient colors.
@@ -447,7 +447,7 @@ An unknown action name, a key string that does not parse, or a value that is not
 
 ### Bit-Perfect Playback
 
-Ferrosonic uses PipeWire's `pw-metadata` to automatically switch the system sample rate to match the source material. When a track at 96kHz starts playing, PipeWire is instructed to output at 96kHz, avoiding unnecessary resampling. The original sample rate is restored when the application exits.
+Ferrosonic uses PipeWire's `pw-metadata` to automatically switch the system sample rate to match the source material. When a track at 96kHz starts playing, PipeWire is instructed to output at 96kHz, avoiding unnecessary resampling. The rate is released again on pause, stop and exit.
 
 ### Gapless Playback
 

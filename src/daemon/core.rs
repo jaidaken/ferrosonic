@@ -159,6 +159,12 @@ pub struct DaemonCore {
     pub pipewire: Mutex<PipeWireController>,
     /// Subsonic client; `None` until the server is configured.
     pub subsonic: RwLock<Option<SubsonicClient>>,
+    /// Shared by the Subsonic client, connection tests and track downloads, so
+    /// they reuse open connections.
+    pub(super) http: reqwest::Client,
+    /// ID of the song last appended to mpv as the gapless next. Once mpv plays
+    /// entry 1 this names the playing song, whatever the queue or repeat mode is now.
+    pub(super) preloaded: std::sync::Mutex<Option<String>>,
     /// Broadcast channel feeding `DaemonEvent`s to subscribers.
     pub event_tx: broadcast::Sender<DaemonEvent>,
     /// Trailing-edge debounce: `try_send(())` on every queue change;
@@ -241,8 +247,17 @@ impl DaemonCore {
         mpv: MpvController,
         pipewire: PipeWireController,
     ) -> Arc<Self> {
+        let http = SubsonicClient::http_client().unwrap_or_else(|e| {
+            warn!("HTTP client build failed ({e}); using defaults");
+            reqwest::Client::new()
+        });
         let subsonic = if config.is_configured() {
-            match SubsonicClient::new(&config.base_url, &config.username, &config.password) {
+            match SubsonicClient::with_http(
+                http.clone(),
+                &config.base_url,
+                &config.username,
+                &config.password,
+            ) {
                 Ok(mut client) => {
                     client.set_music_folder(config.music_folder_id);
                     Some(client)
@@ -265,6 +280,8 @@ impl DaemonCore {
             mpv: Mutex::new(mpv),
             pipewire: Mutex::new(pipewire),
             subsonic: RwLock::new(subsonic),
+            http,
+            preloaded: std::sync::Mutex::new(None),
             event_tx,
             queue_save_tx,
             cover_art_cache: RwLock::new(crate::daemon::library::LruCache::new()),
@@ -932,12 +949,11 @@ impl DaemonCore {
                 }};
             }
 
-            let client = reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .timeout(std::time::Duration::from_mins(1))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new());
-            let resp = match client.get(&url).send().await {
+            let download = core
+                .http
+                .get(&url)
+                .timeout(std::time::Duration::from_mins(1));
+            let resp = match download.send().await {
                 Ok(r) => r,
                 Err(e) => {
                     error!("Pre-buffer fetch failed: {}", e.without_url());

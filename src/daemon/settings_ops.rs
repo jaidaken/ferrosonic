@@ -35,7 +35,8 @@ impl DaemonCore {
         let mut state = self.state.write().await;
         let mut next = state.config.clone();
         change(&mut next);
-        next.save_default().map_err(Error::Config)?;
+        next.save_changes(&state.config, &[])
+            .map_err(Error::Config)?;
         state.config = next;
         drop(state);
         Ok(())
@@ -57,7 +58,8 @@ impl DaemonCore {
     ) -> Result<PasswordStorage, Error> {
         // Built first: a URL the client rejects must not reach the config.
         let mut new_client =
-            SubsonicClient::new(base_url, username, password).map_err(Error::Subsonic)?;
+            SubsonicClient::with_http(self.http.clone(), base_url, username, password)
+                .map_err(Error::Subsonic)?;
 
         let _apply = self.apply_lock.lock().await;
         let mut state = self.state.write().await;
@@ -99,7 +101,13 @@ impl DaemonCore {
                 }
             }
         };
-        if let Err(e) = next.save_default() {
+        // The form the user just saved wins over a hand edit of the same keys.
+        let form: &[&str] = if storage == PasswordStorage::Environment {
+            &["BaseURL", "Username"]
+        } else {
+            &["BaseURL", "Username", "Password", "PasswordKeyring"]
+        };
+        if let Err(e) = next.save_changes(&old, form) {
             if storage == PasswordStorage::Keyring {
                 restore_keychain(&old, base_url, username, key_changed);
             }
@@ -174,7 +182,7 @@ impl DaemonCore {
         username: &str,
         password: &crate::secret::Secret,
     ) -> (bool, String) {
-        match SubsonicClient::new(base_url, username, password) {
+        match SubsonicClient::with_http(self.http.clone(), base_url, username, password) {
             Ok(client) => match client.ping().await {
                 Ok(()) => (true, "Connection OK".to_string()),
                 Err(e) => (false, format!("Connection failed: {e}")),
@@ -232,12 +240,9 @@ impl DaemonCore {
         mode: crate::config::RepeatMode,
     ) -> Result<(), Error> {
         self.commit_config(|c| c.repeat_mode = mode).await?;
-        let cur_pos = self.state.read().await.queue_position;
         self.emit(DaemonEvent::RepeatModeChanged(mode));
         self.emit_config_changed().await;
-        if let Some(pos) = cur_pos {
-            self.replace_preload(pos).await;
-        }
+        self.replace_preload().await;
         Ok(())
     }
 

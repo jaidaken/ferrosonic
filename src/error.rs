@@ -44,6 +44,10 @@ pub enum ConfigError {
     #[error("Failed to parse config: {0}")]
     Parse(#[from] toml::de::Error),
 
+    /// Config text could not be opened for editing.
+    #[error("Failed to edit config: {0}")]
+    Edit(#[from] toml_edit::TomlError),
+
     /// Config could not be encoded back to TOML.
     #[error("Failed to serialize config: {0}")]
     Serialize(#[from] toml::ser::Error),

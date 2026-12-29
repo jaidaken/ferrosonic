@@ -29,6 +29,8 @@ pub fn tempdir() -> tempfile::TempDir {
     // Every fixture funnels through here; block the daemon's desktop notifications
     // so the suite (re-run hundreds of times under cargo-mutants) cannot spam D-Bus.
     std::env::set_var("FERROSONIC_NO_DESKTOP_NOTIFY", "1");
+    // Same for the machine's PipeWire sample rate. Programs the tests start inherit it.
+    std::env::set_var("FERROSONIC_NO_PIPEWIRE", "1");
     let root = std::env::temp_dir().join("ferrosonic-test");
     let _ = std::fs::create_dir_all(&root);
     SWEEP.call_once(|| sweep_stale_test_dirs(&root));

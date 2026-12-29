@@ -91,6 +91,27 @@ enum TickContinuation {
     Continue,
 }
 
+/// Queue position of the song mpv moved on to: the preloaded one. That differs
+/// from `auto` when the queue or repeat mode changed after mpv crossed over.
+fn playing_position(
+    queue: &[crate::subsonic::models::Child],
+    cur: usize,
+    auto: Option<usize>,
+    preloaded: Option<&str>,
+) -> Option<usize> {
+    let Some(id) = preloaded else {
+        return auto;
+    };
+    let holds = |i: &usize| queue.get(*i).is_some_and(|s| s.id == id);
+    auto.filter(holds)
+        .or_else(|| {
+            (1..=queue.len())
+                .map(|step| (cur + step) % queue.len())
+                .find(holds)
+        })
+        .or(auto)
+}
+
 /// Result of `try_gapless_advance` under the write critical section.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,14 +246,19 @@ impl DaemonCore {
     }
 
     async fn try_gapless_advance(self: &Arc<Self>) -> GaplessOutcome {
+        let preloaded = self
+            .preloaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let next_pos = {
             let mut state = self.state.write().await;
             let queue_len = state.queue.len();
             let repeat = state.config.repeat_mode;
             let cur = state.queue_position;
             let resolved = cur.and_then(|c| {
-                repeat
-                    .next_auto(c, queue_len)
+                let auto = repeat.next_auto(c, queue_len);
+                playing_position(&state.queue, c, auto, preloaded.as_deref())
                     .and_then(|n| state.queue.get(n).map(|s| (n, s.clone())))
             });
             if let Some((next_pos, song)) = resolved {

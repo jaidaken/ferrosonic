@@ -6,7 +6,7 @@ use std::time::Duration;
 use common::TestDaemon;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ferrosonic::app::event_source::ChannelEventSource;
-use ferrosonic::app::settings_rows::{SettingsField, SettingsSection};
+use ferrosonic::app::settings_rows::SettingsSection;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
 use ferrosonic::io_util::atomic_write_bytes;

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -18,12 +18,17 @@ use crate::ipc::DaemonClient;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 const WRITER_QUEUE_DEPTH: usize = 256;
-/// Keepalive cadence. The daemon closes a connection idle for
-/// `IDLE_TIMEOUT` (`server.rs`); this stays well under a third of it so a
-/// live-but-quiet TUI never trips that timeout.
-const PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+/// Keepalive cadence and the time allowed for each answer. The daemon closes a
+/// connection idle for `IDLE_TIMEOUT` (`server.rs`); this stays well under it.
+const PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+/// Pings in a row without an answer before the daemon counts as hung.
+const MISSED_PINGS: u32 = 2;
+/// Bound for one request while the daemon still answers pings. Generous: a full
+/// refresh from a slow server makes several calls of up to 30 s each.
+const REQUEST_LIMIT: std::time::Duration = std::time::Duration::from_mins(5);
 
-type PendingMap = Mutex<HashMap<u64, oneshot::Sender<Result<DaemonResponse, IpcError>>>>;
+/// Requests that wait for a reply; `None` once the connection is gone.
+type PendingMap = Mutex<Option<HashMap<u64, oneshot::Sender<Result<DaemonResponse, IpcError>>>>>;
 
 /// `DaemonClient` over the Unix socket to a separate `ferrosonicd` process.
 pub struct SocketClient {
@@ -31,9 +36,69 @@ pub struct SocketClient {
     writer_tx: mpsc::Sender<Frame>,
     pending: Arc<PendingMap>,
     event_tx: broadcast::Sender<DaemonEvent>,
+    /// True while the daemon leaves pings unanswered: requests then fail at once.
+    hung: AtomicBool,
 }
 
 impl SocketClient {
+    async fn exchange(
+        &self,
+        req: DaemonRequest,
+        limit: std::time::Duration,
+    ) -> Result<DaemonResponse, IpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .await
+            .as_mut()
+            .ok_or(IpcError::Disconnected)?
+            .insert(id, tx);
+        let answer = tokio::time::timeout(limit, async {
+            self.writer_tx
+                .send(Frame::Request { id, req })
+                .await
+                .map_err(|_| IpcError::Disconnected)?;
+            rx.await.map_err(|_| IpcError::Disconnected)?
+        })
+        .await
+        .unwrap_or(Err(IpcError::NoReply));
+        if answer.is_err() {
+            if let Some(map) = self.pending.lock().await.as_mut() {
+                map.remove(&id);
+            }
+        }
+        answer
+    }
+
+    /// Ping once and update `hung`. Returns false when the connection is gone.
+    async fn check_daemon(&self, missed: &mut u32) -> bool {
+        match self.exchange(DaemonRequest::Ping, PING_INTERVAL).await {
+            Err(IpcError::Disconnected) => return false,
+            Err(IpcError::NoReply) => *missed += 1,
+            Ok(_) | Err(_) => *missed = 0,
+        }
+        let hung = *missed >= MISSED_PINGS;
+        if self.hung.swap(hung, Ordering::AcqRel) != hung {
+            warn!(
+                "Daemon {}",
+                if hung {
+                    "stopped answering"
+                } else {
+                    "answers again"
+                }
+            );
+        }
+        if hung {
+            if let Some(map) = self.pending.lock().await.as_mut() {
+                for (_, tx) in map.drain() {
+                    let _ = tx.send(Err(IpcError::NoReply));
+                }
+            }
+        }
+        true
+    }
+
     /// Connect to the daemon socket and spawn the reader/writer tasks.
     ///
     /// # Errors
@@ -44,13 +109,14 @@ impl SocketClient {
 
         let (writer_tx, mut writer_rx) = mpsc::channel::<Frame>(WRITER_QUEUE_DEPTH);
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
-        let pending: Arc<PendingMap> = Arc::new(Mutex::new(HashMap::new()));
+        let pending: Arc<PendingMap> = Arc::new(Mutex::new(Some(HashMap::new())));
 
         let client = Arc::new(Self {
             next_id: AtomicU64::new(1),
             writer_tx,
             pending: pending.clone(),
             event_tx: event_tx.clone(),
+            hung: AtomicBool::new(false),
         });
 
         tokio::spawn(async move {
@@ -70,8 +136,12 @@ impl SocketClient {
             loop {
                 match read_frame_lenient(&mut reader).await {
                     Ok(FrameRead::Ok(Frame::Response { id, payload })) => {
-                        let mut map = reader_pending.lock().await;
-                        if let Some(tx) = map.remove(&id) {
+                        let waiting = reader_pending
+                            .lock()
+                            .await
+                            .as_mut()
+                            .and_then(|map| map.remove(&id));
+                        if let Some(tx) = waiting {
                             let result = payload.map_err(IpcError::Daemon);
                             let _ = tx.send(result);
                         } else {
@@ -86,8 +156,12 @@ impl SocketClient {
                     }
                     Ok(FrameRead::UnknownResponse { id, body }) => {
                         warn!("Unknown response variant from daemon (id={}); resolving pending with Err: {}", id, body);
-                        let mut map = reader_pending.lock().await;
-                        if let Some(tx) = map.remove(&id) {
+                        let waiting = reader_pending
+                            .lock()
+                            .await
+                            .as_mut()
+                            .and_then(|map| map.remove(&id));
+                        if let Some(tx) = waiting {
                             let _ = tx.send(Err(IpcError::Daemon(format!(
                                 "unknown response variant: {body}"
                             ))));
@@ -109,25 +183,27 @@ impl SocketClient {
                     }
                 }
             }
-            let mut map = reader_pending.lock().await;
-            for (_, tx) in map.drain() {
+            // Taken, not emptied: a later request must fail, not wait forever.
+            let waiting = reader_pending.lock().await.take();
+            for (_, tx) in waiting.into_iter().flatten() {
                 let _ = tx.send(Err(IpcError::Disconnected));
             }
         });
 
         // Keepalive: a Weak handle so this task never keeps the client alive.
-        // Exits when the client is dropped or a ping fails (daemon gone).
+        // Exits when the client is dropped or the connection is gone.
         let ping_client = Arc::downgrade(&client);
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(PING_INTERVAL);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             tick.tick().await;
+            let mut missed = 0;
             loop {
                 tick.tick().await;
                 let Some(client) = ping_client.upgrade() else {
                     break;
                 };
-                if client.request(DaemonRequest::Ping).await.is_err() {
+                if !client.check_daemon(&mut missed).await {
                     break;
                 }
             }
@@ -139,28 +215,11 @@ impl SocketClient {
 
 #[async_trait]
 impl DaemonClient for SocketClient {
-    #[allow(clippy::option_if_let_else)] // recv result -> Disconnected; explicit arms clearer.
     async fn request(&self, req: DaemonRequest) -> Result<DaemonResponse, IpcError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut map = self.pending.lock().await;
-            map.insert(id, tx);
+        if self.hung.load(Ordering::Acquire) {
+            return Err(IpcError::NoReply);
         }
-        if self
-            .writer_tx
-            .send(Frame::Request { id, req })
-            .await
-            .is_err()
-        {
-            self.pending.lock().await.remove(&id);
-
-            return Err(IpcError::Disconnected);
-        }
-        match rx.await {
-            Ok(result) => result,
-            Err(_) => Err(IpcError::Disconnected),
-        }
+        self.exchange(req, REQUEST_LIMIT).await
     }
 
     fn subscribe(&self) -> broadcast::Receiver<DaemonEvent> {

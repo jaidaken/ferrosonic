@@ -38,6 +38,22 @@
 - **`PasswordEval` commands that leave a background process** no longer hang the
   start. A `PasswordFile` that ends in `.tmp` is now written safely.
 
+- **A hung daemon no longer freezes the app for good.** Requests fail with "the
+  daemon does not answer" after about 15 seconds, and work again when it
+  recovers. Restart the daemon after this update: an older one cannot answer
+  the check while it does slow work.
+
+- **Edits to `config.toml` survive a settings change.** Ferrosonic now writes
+  only the keys that changed and keeps your comments. A file with a syntax
+  error is left alone, and the save reports the error.
+
+- **A repeat or queue change right at a track change** no longer shows or queues
+  the wrong song.
+
+- **The PipeWire sample rate no longer stays locked.** Ferrosonic released it
+  to the value found at start, which could be an old lock. It now always
+  releases its own lock, and never one that another program set.
+
 - **A cava that stops later clears its pane** instead of leaving frozen bars.
 
 ### Changed

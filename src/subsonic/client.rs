@@ -41,16 +41,28 @@ impl SubsonicClient {
     /// # Errors
     /// Returns a `SubsonicError` if the request fails or the response cannot be parsed.
     pub fn new(base_url: &str, username: &str, password: &Secret) -> Result<Self, SubsonicError> {
-        let base_url = Url::parse(base_url)?;
+        Self::with_http(Self::http_client()?, base_url, username, password)
+    }
 
-        let http = Client::builder()
+    /// The HTTP client all requests go through. Clones share its open connections.
+    pub(crate) fn http_client() -> Result<Client, reqwest::Error> {
+        Client::builder()
             .user_agent(CLIENT_NAME)
             // Bound every API call so a hung (not refused) server cannot
             // stall library, star, or scrobble requests indefinitely.
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(30))
-            .build()?;
+            .build()
+    }
 
+    /// Like `new`, over an HTTP client that already exists.
+    pub(crate) fn with_http(
+        http: Client,
+        base_url: &str,
+        username: &str,
+        password: &Secret,
+    ) -> Result<Self, SubsonicError> {
+        let base_url = Url::parse(base_url)?;
         Ok(Self {
             base_url,
             username: username.to_string(),

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::process::Command as AsyncCommand;
-use tracing::{debug, error, info};
+use tracing::{error, info};
 
 use crate::error::AudioError;
 
@@ -25,9 +25,21 @@ pub trait CommandRunner: Send + Sync {
 /// Production [`CommandRunner`] shelling out to `pw-metadata`.
 pub struct PwMetadataCommand;
 
+/// The test harness sets `FERROSONIC_NO_PIPEWIRE` (tests/common), so the suite
+/// can never change the sample rate of the machine it runs on.
+fn check_pipewire_allowed() -> Result<(), AudioError> {
+    if std::env::var_os("FERROSONIC_NO_PIPEWIRE").is_some() {
+        return Err(AudioError::PipeWire(
+            "disabled by FERROSONIC_NO_PIPEWIRE".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl CommandRunner for PwMetadataCommand {
     async fn run(&self, args: &[&str]) -> Result<Output, AudioError> {
+        check_pipewire_allowed()?;
         AsyncCommand::new("pw-metadata")
             .args(args)
             .output()
@@ -36,6 +48,7 @@ impl CommandRunner for PwMetadataCommand {
     }
 
     fn run_blocking(&self, args: &[&str]) -> Result<Output, AudioError> {
+        check_pipewire_allowed()?;
         Command::new("pw-metadata")
             .args(args)
             .output()
@@ -45,7 +58,6 @@ impl CommandRunner for PwMetadataCommand {
 
 /// Manages the `PipeWire` `clock.force-rate` setting via `pw-metadata`.
 pub struct PipeWireController {
-    original_rate: Option<u32>,
     current_rate: Option<u32>,
     runner: Arc<dyn CommandRunner>,
 }
@@ -57,63 +69,18 @@ impl PipeWireController {
         Self::with_runner(Arc::new(PwMetadataCommand))
     }
 
-    /// Construct with an injected runner. Probes `clock.force-rate` once at construction time so [`get_original_rate`](Self::get_original_rate) can restore it on drop; a failing probe leaves `original_rate` as `None` so a missing pw-metadata binary stays non-fatal.
-    ///
-    /// ```
-    /// use std::process::Output;
-    /// use std::sync::Arc;
-    /// use async_trait::async_trait;
-    /// use ferrosonic::audio::pipewire::{CommandRunner, PipeWireController};
-    /// use ferrosonic::error::AudioError;
-    /// struct FailRunner;
-    /// #[async_trait]
-    /// impl CommandRunner for FailRunner {
-    ///     async fn run(&self, _: &[&str]) -> Result<Output, AudioError> {
-    ///         Err(AudioError::PipeWire("doc-test".into()))
-    ///     }
-    ///     fn run_blocking(&self, _: &[&str]) -> Result<Output, AudioError> {
-    ///         Err(AudioError::PipeWire("doc-test".into()))
-    ///     }
-    /// }
-    /// let ctrl = PipeWireController::with_runner(Arc::new(FailRunner));
-    /// assert_eq!(ctrl.get_original_rate(), None);
-    /// assert_eq!(ctrl.get_current_rate(), None);
-    /// ```
+    /// Construct with an injected runner.
     pub fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        // The blocking pw-metadata fork+exec+wait would park a tokio
-        // worker for tens of ms; only use block_in_place on a multi-
-        // thread runtime since it panics on current_thread (tests).
-        let probe = || Self::query_rate_via(&*runner).ok();
-        let original_rate = match tokio::runtime::Handle::try_current() {
-            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-                tokio::task::block_in_place(probe)
-            }
-            _ => probe(),
-        };
-        debug!("Original PipeWire sample rate: {:?}", original_rate);
         Self {
-            original_rate,
             current_rate: None,
             runner,
         }
-    }
-
-    fn query_rate_via(runner: &dyn CommandRunner) -> Result<u32, AudioError> {
-        let output = runner.run_blocking(&["-n", "settings", "0", "clock.force-rate"])?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        Ok(parse_force_rate_from_output(&stdout))
     }
 
     /// Rate this controller last set, if any.
     #[must_use]
     pub const fn get_current_rate(&self) -> Option<u32> {
         self.current_rate
-    }
-
-    /// Force-rate value probed at construction, restored on drop.
-    #[must_use]
-    pub const fn get_original_rate(&self) -> Option<u32> {
-        self.original_rate
     }
 
     /// Pin the graph to `rate` Hz via `clock.force-rate`.
@@ -139,11 +106,15 @@ impl PipeWireController {
         Ok(())
     }
 
-    /// Release the rate pin so the graph follows streams again.
+    /// Release the rate pin so the graph follows streams again. Does nothing
+    /// without a pin of our own: another program may hold one.
     ///
     /// # Errors
     /// Returns an `AudioError` if the `PipeWire` command fails.
     pub async fn clear_forced_rate(&mut self) -> Result<(), AudioError> {
+        if self.current_rate.is_none() {
+            return Ok(());
+        }
         info!("Clearing PipeWire forced sample rate");
         let output = self
             .runner
@@ -160,34 +131,6 @@ impl PipeWireController {
     }
 }
 
-/// Parses `value:'<rate>'` from pw-metadata output. Returns 0 if absent.
-///
-/// The function scans every line for both `clock.force-rate` and `value:'<digits>'` markers; any malformed or missing match yields `0` so callers degrade gracefully when pw-metadata is unavailable.
-///
-/// ```
-/// use ferrosonic::audio::pipewire::parse_force_rate_from_output;
-/// let happy = "key:'clock.force-rate' value:'48000' type:''";
-/// assert_eq!(parse_force_rate_from_output(happy), 48000);
-/// assert_eq!(parse_force_rate_from_output(""), 0);
-/// assert_eq!(parse_force_rate_from_output("clock.force-rate value:'oops'"), 0);
-/// ```
-#[must_use]
-pub fn parse_force_rate_from_output(stdout: &str) -> u32 {
-    for line in stdout.lines() {
-        if line.contains("clock.force-rate") && line.contains("value:") {
-            if let Some(start) = line.find("value:'") {
-                let rest = &line[start + 7..];
-                if let Some(end) = rest.find('\'') {
-                    if let Ok(rate) = rest[..end].parse::<u32>() {
-                        return rate;
-                    }
-                }
-            }
-        }
-    }
-    0
-}
-
 impl Default for PipeWireController {
     fn default() -> Self {
         Self::new()
@@ -196,19 +139,16 @@ impl Default for PipeWireController {
 
 impl Drop for PipeWireController {
     fn drop(&mut self) {
-        // Spawn a worker thread with a 3s join timeout so a hung
-        // pw-metadata (pipewire daemon dead) can't block process exit.
-        let original_rate = self.original_rate;
+        if self.current_rate.is_none() {
+            return;
+        }
+        // Released, never put back to a rate read at start: that rate can be a
+        // stale pin of another ferrosonic. A worker thread with a 3s join
+        // timeout keeps a hung pw-metadata from blocking process exit.
         let runner = self.runner.clone();
         let handle = std::thread::spawn(move || {
-            if let Some(rate) = original_rate {
-                let rate_str = if rate > 0 {
-                    rate.to_string()
-                } else {
-                    "0".to_string()
-                };
-                let _ =
-                    runner.run_blocking(&["-n", "settings", "0", "clock.force-rate", &rate_str]);
+            if let Err(e) = runner.run_blocking(&["-n", "settings", "0", "clock.force-rate", "0"]) {
+                error!("Could not release the PipeWire sample rate: {e}");
             }
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -216,7 +156,7 @@ impl Drop for PipeWireController {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         if !handle.is_finished() {
-            error!("PipeWire restore-on-drop timed out; abandoning worker thread");
+            error!("PipeWire release-on-drop timed out; abandoning worker thread");
         }
     }
 }

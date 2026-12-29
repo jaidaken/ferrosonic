@@ -356,6 +356,34 @@ impl Config {
     }
 }
 
+/// Bring `doc` up to `new` for each key that differs from `old` or is in `always`.
+fn copy_changed_keys(
+    doc: &mut toml_edit::DocumentMut,
+    old: &toml_edit::DocumentMut,
+    new: &toml_edit::DocumentMut,
+    always: &[&str],
+) {
+    let text = |item: Option<&toml_edit::Item>| item.map(ToString::to_string);
+    for key in KNOWN_CONFIG_KEYS {
+        let item = new.get(key);
+        if text(item) == text(old.get(key)) && !always.contains(key) {
+            continue;
+        }
+        let Some(mut item) = item.cloned() else {
+            doc.remove(key);
+            continue;
+        };
+        // The decor holds a comment at the end of the line.
+        if let (Some(value), Some(had)) = (
+            item.as_value_mut(),
+            doc.get(key).and_then(toml_edit::Item::as_value),
+        ) {
+            *value.decor_mut() = had.decor().clone();
+        }
+        doc.insert(key, item);
+    }
+}
+
 /// Lowest replay gain preamp in dB.
 pub const REPLAY_GAIN_PREAMP_MIN: i8 = -15;
 /// Highest replay gain preamp in dB.
@@ -822,6 +850,39 @@ impl Config {
         atomic_write_bytes_private(path, contents.as_bytes())?;
         info!("Config saved to {}", path.display());
         Ok(())
+    }
+
+    /// Save only what changed since `old`, plus the `always` keys, so edits made
+    /// by hand to the rest of the config file stay. A file that does not parse is
+    /// left alone.
+    ///
+    /// # Errors
+    /// Returns a `ConfigError` if the file cannot be read, written, or parsed.
+    pub fn save_changes(&self, old: &Self, always: &[&str]) -> Result<(), ConfigError> {
+        let path = paths::config_file().ok_or_else(|| ConfigError::NotFound {
+            path: "default config location".to_string(),
+        })?;
+        let contents = match std::fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return self.save_to_file(&path),
+            Err(e) => return Err(e.into()),
+        };
+        let mut file: Self = toml::from_str(&contents)?;
+        let mut doc: toml_edit::DocumentMut = contents.parse()?;
+        if file.config_version < CONFIG_VERSION {
+            let before = file.on_disk_doc()?;
+            file.migrate();
+            copy_changed_keys(&mut doc, &before, &file.on_disk_doc()?, &["ConfigVersion"]);
+        }
+        copy_changed_keys(&mut doc, &old.on_disk_doc()?, &self.on_disk_doc()?, always);
+        // Owner-only: the file may hold an inline plaintext password.
+        atomic_write_bytes_private(&path, doc.to_string().as_bytes())?;
+        info!("Config changes saved to {}", path.display());
+        Ok(())
+    }
+
+    fn on_disk_doc(&self) -> Result<toml_edit::DocumentMut, ConfigError> {
+        Ok(toml::to_string(&self.as_on_disk())?.parse()?)
     }
 
     /// True when `base_url`, username, and password are all non-empty.

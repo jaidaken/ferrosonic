@@ -401,6 +401,9 @@ pub enum IpcError {
     /// Connection closed while a reply was pending.
     #[error("daemon disconnected")]
     Disconnected,
+    /// The daemon is connected but does not answer.
+    #[error("the daemon does not answer")]
+    NoReply,
     /// Socket I/O failed.
     #[error("transport: {0}")]
     Transport(#[from] std::io::Error),

@@ -10,6 +10,30 @@ use crate::ipc::protocol::DaemonEvent;
 use crate::subsonic::models::Child;
 use crate::subsonic::stream_check::{self, StreamProblem};
 
+/// ID and stream URL of the song that follows `current_pos` without a gap, if one can.
+fn next_preload(
+    state: &crate::daemon::state::DaemonState,
+    client: Option<&crate::subsonic::SubsonicClient>,
+    current_pos: usize,
+) -> Option<(String, String)> {
+    // A live radio stream never EOFs, so there is no gapless boundary to prepare:
+    // it would only hold a second connection open.
+    let current = state.queue.get(current_pos).filter(|s| !s.is_radio())?;
+    let target = state
+        .config
+        .repeat_mode
+        .next_auto(current_pos, state.queue.len())?;
+    let next = state.queue.get(target).filter(|s| !s.is_radio())?;
+    // Gapless keeps the old output format, so the re-pin would
+    // re-clock mid-music; let it load paused behind the settle.
+    if current.needs_rate_switch_to(next) {
+        debug!("preload skip: next track needs a sample-rate switch");
+        return None;
+    }
+    let url = client?.stream_url_for(next).ok()?;
+    Some((next.id.clone(), url))
+}
+
 impl DaemonCore {
     /// Toggle pause by current state: `Playing` pauses, `Paused` resumes, `Stopped` with a queued position starts playback. Delegates so the `PipeWire` pin release/re-apply lives in one place per direction.
     ///
@@ -303,41 +327,15 @@ impl DaemonCore {
     #[allow(clippy::significant_drop_tightening)]
     pub async fn preload_next_track(self: &Arc<Self>, current_pos: usize) {
         let gen = self.loadfile_gen.load(std::sync::atomic::Ordering::Acquire);
-        let next_song = {
-            let state = self.state.read().await;
-            // A live radio stream never EOFs, so there is no gapless boundary
-            // to prepare: prefetching would only hold an idle second
-            // connection open (an endless download if the next is a station).
-            let Some(current) = state.queue.get(current_pos) else {
-                return;
-            };
-            if current.is_radio() {
-                return;
-            }
-            let queue_len = state.queue.len();
-            let target = state.config.repeat_mode.next_auto(current_pos, queue_len);
-            match target.and_then(|p| state.queue.get(p)) {
-                // Gapless keeps the old output format, so the re-pin would
-                // re-clock mid-music; let it load paused behind the settle.
-                Some(s) if current.needs_rate_switch_to(s) => {
-                    debug!("preload skip: next track needs a sample-rate switch");
-                    return;
-                }
-                Some(s) if !s.is_radio() => s.clone(),
-                _ => return,
-            }
+        let state = self.state.read().await;
+        if state.queue_position != Some(current_pos) {
+            debug!("preload skip: queue position moved off {current_pos}");
+            return;
+        }
+        let client = self.subsonic.read().await.clone();
+        let Some(next) = next_preload(&state, client.as_ref(), current_pos) else {
+            return;
         };
-
-        let url = {
-            let Some(client) = self.subsonic.read().await.clone() else {
-                return;
-            };
-            match client.stream_url_for(&next_song) {
-                Ok(u) => u,
-                Err(_) => return,
-            }
-        };
-
         let mut mpv = self.mpv.lock().await;
         // A newer loadfile (concurrent play or a tick advance) superseded this
         // preload's current track; skip so a stale next never lands in slot 1.
@@ -345,6 +343,14 @@ impl DaemonCore {
             debug!("preload superseded by a newer load; skipping append");
             return;
         }
+        self.append_preload(&mut mpv, next).await;
+    }
+
+    async fn append_preload(
+        &self,
+        mpv: &mut crate::audio::mpv::MpvController,
+        (id, url): (String, String),
+    ) {
         // Single-flight: append a next track only when the current track is the lone playlist entry; the mpv lock serializes racing preloads so a double-append (count 3) cannot desync the gapless advance.
         match mpv.get_playlist_count().await {
             Ok(1) => {}
@@ -361,6 +367,10 @@ impl DaemonCore {
             debug!("Failed to pre-load next track: {}", e);
         } else {
             debug!("Preload appended next track; playlist count now 2");
+            *self
+                .preloaded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id);
         }
     }
 
@@ -369,39 +379,42 @@ impl DaemonCore {
     #[allow(clippy::significant_drop_tightening)]
     pub async fn resync_gapless_preload(self: &Arc<Self>) {
         use crate::daemon::state::PlaybackState;
-        let pos = {
-            let state = self.state.read().await;
-            if state.now_playing.state != PlaybackState::Playing {
-                return;
-            }
-            match state.queue_position {
-                Some(p) => p,
-                None => return,
-            }
-        };
-        self.replace_preload(pos).await;
+        if self.state.read().await.now_playing.state == PlaybackState::Playing {
+            self.replace_preload().await;
+        }
     }
 
-    /// Drop mpv's preloaded next and preload the auto-advance target of `pos`.
+    /// Drop mpv's preloaded next and preload the current auto-advance target.
+    /// Holds the state lock until mpv has the new entry (lock order: state, then
+    /// mpv), so a track change cannot slip in between.
     /// Once mpv plays entry 1 the gapless boundary is already crossed: entry 1
     /// is the playing track, and the tick's gapless advance re-preloads.
-    pub(super) async fn replace_preload(self: &Arc<Self>, pos: usize) {
-        {
-            let mut mpv = self.mpv.lock().await;
-            if let Ok(Some(playing)) = mpv.get_playlist_pos().await {
-                if playing != 0 {
-                    debug!("preload resync skipped: mpv already plays entry {playing}");
+    pub(super) async fn replace_preload(self: &Arc<Self>) {
+        let state = self.state.read().await;
+        let Some(pos) = state.queue_position else {
+            return;
+        };
+        let client = self.subsonic.read().await.clone();
+        let next = next_preload(&state, client.as_ref(), pos);
+        let mut mpv = self.mpv.lock().await;
+        if let Ok(Some(playing)) = mpv.get_playlist_pos().await {
+            if playing != 0 {
+                debug!("preload resync skipped: mpv already plays entry {playing}");
+                return;
+            }
+        }
+        if let Ok(count) = mpv.get_playlist_count().await {
+            if count > 1 {
+                if let Err(e) = mpv.playlist_remove(1).await {
+                    warn!("Could not drop the old preload: {e}");
                     return;
                 }
             }
-            if let Ok(count) = mpv.get_playlist_count().await {
-                if count > 1 {
-                    let _ = mpv.playlist_remove(1).await;
-                }
-            }
-            drop(mpv);
         }
-        self.preload_next_track(pos).await;
+        if let Some(next) = next {
+            self.append_preload(&mut mpv, next).await;
+        }
+        drop(state);
     }
 
     /// End-of-queue stop: halt mpv, mark `Stopped`, emit, and release the `PipeWire` pin so the idle daemon stops holding the device at the last track's rate.
@@ -598,8 +611,12 @@ impl DaemonCore {
         // mpv already plays at this volume, so it stands even when the save fails.
         let saved = {
             let mut state = self.state.write().await;
+            let old = state.config.clone();
             state.config.volume = vol;
-            state.config.save_default().map_err(Error::Config)
+            state
+                .config
+                .save_changes(&old, &["Volume"])
+                .map_err(Error::Config)
         };
         self.emit(DaemonEvent::VolumeChanged(vol));
         saved

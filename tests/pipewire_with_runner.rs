@@ -1,5 +1,7 @@
 //! pipewire CommandRunner injection: set_rate / clear_forced_rate /
-//! Drop restore exercised against a fake pw-metadata.
+//! Drop release exercised against a fake pw-metadata.
+
+mod common;
 
 use std::os::unix::process::ExitStatusExt;
 use std::process::Output;
@@ -12,7 +14,6 @@ use ferrosonic::error::AudioError;
 #[derive(Default)]
 struct FakeRunnerState {
     calls: Vec<Vec<String>>,
-    initial_query_stdout: String,
     fail_next: Option<String>,
     fail_status: bool,
 }
@@ -27,10 +28,6 @@ impl FakeRunner {
         Self {
             inner: Arc::new(Mutex::new(FakeRunnerState::default())),
         }
-    }
-
-    fn set_initial_query(&self, stdout: &str) {
-        self.inner.lock().unwrap().initial_query_stdout = stdout.to_string();
     }
 
     fn fail_next_with(&self, msg: &str) {
@@ -53,16 +50,6 @@ fn capture(state: &mut FakeRunnerState, args: &[&str]) -> Result<Output, AudioEr
     if let Some(msg) = state.fail_next.take() {
         return Err(AudioError::PipeWire(msg));
     }
-    let is_query = args.len() == 4
-        && args[0] == "-n"
-        && args[1] == "settings"
-        && args[2] == "0"
-        && args[3] == "clock.force-rate";
-    let stdout = if is_query {
-        state.initial_query_stdout.clone().into_bytes()
-    } else {
-        Vec::new()
-    };
     let (code, stderr) = if state.fail_status {
         (1, b"bad".to_vec())
     } else {
@@ -70,7 +57,7 @@ fn capture(state: &mut FakeRunnerState, args: &[&str]) -> Result<Output, AudioEr
     };
     Ok(Output {
         status: std::process::ExitStatus::from_raw(code << 8),
-        stdout,
+        stdout: Vec::new(),
         stderr,
     })
 }
@@ -87,25 +74,8 @@ impl CommandRunner for FakeRunner {
 }
 
 #[tokio::test]
-async fn new_calls_pw_metadata_to_read_original_rate() {
-    let runner = FakeRunner::new();
-    runner.set_initial_query("update: id:0 key:'clock.force-rate' value:'48000' type:''\n");
-    let ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
-    assert_eq!(ctrl.get_original_rate(), Some(48000));
-}
-
-#[tokio::test]
-async fn new_with_unknown_rate_records_zero() {
-    let runner = FakeRunner::new();
-    runner.set_initial_query("");
-    let ctrl = PipeWireController::with_runner(Arc::new(runner));
-    assert_eq!(ctrl.get_original_rate(), Some(0));
-}
-
-#[tokio::test]
 async fn set_rate_invokes_runner_with_expected_args() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("");
     let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
     ctrl.set_rate(96000).await.expect("set_rate ok");
     assert_eq!(ctrl.get_current_rate(), Some(96000));
@@ -120,7 +90,6 @@ async fn set_rate_with_same_value_still_issues_pw_metadata() {
     // External pw-metadata changes would make a cache short-circuit
     // silently break bit-perfect, so set_rate always issues.
     let runner = FakeRunner::new();
-    runner.set_initial_query("");
     let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
     ctrl.set_rate(44100).await.unwrap();
     let calls_before = runner.calls().len();
@@ -135,7 +104,6 @@ async fn set_rate_with_same_value_still_issues_pw_metadata() {
 #[tokio::test]
 async fn set_rate_propagates_runner_error() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("");
     let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
     runner.fail_next_with("boom");
     let r = ctrl.set_rate(48000).await;
@@ -146,7 +114,6 @@ async fn set_rate_propagates_runner_error() {
 #[tokio::test]
 async fn set_rate_propagates_nonzero_exit_as_error() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("");
     let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
     runner.fail_with_nonzero_status();
     let r = ctrl.set_rate(48000).await;
@@ -156,7 +123,6 @@ async fn set_rate_propagates_nonzero_exit_as_error() {
 #[tokio::test]
 async fn clear_forced_rate_invokes_runner_with_zero() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("");
     let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
     ctrl.set_rate(48000).await.unwrap();
     ctrl.clear_forced_rate().await.expect("clear ok");
@@ -172,45 +138,39 @@ async fn clear_forced_rate_invokes_runner_with_zero() {
 #[tokio::test]
 async fn clear_forced_rate_propagates_runner_error() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("");
     let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
+    ctrl.set_rate(48000).await.unwrap();
     runner.fail_next_with("dead");
     let r = ctrl.clear_forced_rate().await;
     assert!(r.is_err());
 }
 
 #[tokio::test]
-async fn drop_restores_original_rate_when_set() {
+async fn drop_releases_the_pin() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("update: id:0 key:'clock.force-rate' value:'44100' type:''");
     {
-        let _ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
+        let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
+        ctrl.set_rate(44100).await.unwrap();
     }
-    let calls = runner.calls();
-    let restored = calls
-        .iter()
-        .rev()
-        .find(|c| c.len() == 5 && c[3] == "clock.force-rate")
-        .expect("restore call captured");
-    assert_eq!(
-        restored[4], "44100",
-        "Drop must restore the original rate via run_blocking; got {:?}",
-        restored
-    );
+    let values: Vec<String> = runner.calls().iter().map(|c| c[4].clone()).collect();
+    assert_eq!(values, ["44100", "0"]);
 }
 
 #[tokio::test]
-async fn drop_clears_rate_when_original_was_zero() {
+async fn without_a_pin_nothing_touches_pipewire() {
     let runner = FakeRunner::new();
-    runner.set_initial_query("update: id:0 key:'clock.force-rate' value:'0' type:''");
     {
-        let _ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
+        let mut ctrl = PipeWireController::with_runner(Arc::new(runner.clone()));
+        ctrl.clear_forced_rate().await.unwrap();
     }
-    let calls = runner.calls();
-    let last_set = calls
-        .iter()
-        .rev()
-        .find(|c| c.len() == 5 && c[3] == "clock.force-rate")
-        .expect("restore call captured");
-    assert_eq!(last_set[4], "0");
+    assert!(runner.calls().is_empty(), "got {:?}", runner.calls());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn the_test_guard_blocks_the_real_pw_metadata() {
+    let _dir = common::tempdir();
+    let mut ctrl = PipeWireController::new();
+    assert!(ctrl.set_rate(48000).await.is_err());
+    assert_eq!(ctrl.get_current_rate(), None);
 }
