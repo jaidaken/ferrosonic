@@ -100,7 +100,12 @@ secret-service = { version = "6", default-features = false, features = ["rt-toki
 keyring-core = "1"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
+[workspace]
+members = ["testkit"]
+
 [dev-dependencies]
+# Fakes and helpers shared by the integration tests.
+testkit = { path = "testkit" }
 # Async HTTP fakes for Subsonic API. Records request bodies for
 # assertions; mounts on a local port.
 wiremock = "0.6"

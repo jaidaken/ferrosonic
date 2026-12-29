@@ -1,10 +1,11 @@
 //! Quit-confirm modal: `q` opens it only when daemon-backed, and y/n/esc
 //! drive the prompt state machine (src/app/input.rs handle_key).
 
-mod common;
+use ferrosonic::config::Switch;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ferrosonic::app::client_state::Backend;
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
@@ -18,18 +19,18 @@ fn key(code: KeyCode) -> KeyEvent {
 
 async fn build_app() -> App {
     let mut config = Config::new();
-    config.daemon = false;
-    let tempdir = common::tempdir();
+    config.daemon = Switch::Off;
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     std::mem::forget(tempdir);
-    App::new(config)
+    App::new(&config)
 }
 
 #[tokio::test]
 #[serial]
 async fn q_when_daemon_backed_opens_prompt_without_quitting() {
     let mut app = build_app().await;
-    app.client_state.write().await.daemon_backed = true;
+    app.client_state.write().await.backend = Backend::Daemon;
 
     app.handle_key(key(KeyCode::Char('q'))).await.unwrap();
 
@@ -49,7 +50,7 @@ async fn q_when_daemon_backed_opens_prompt_without_quitting() {
 async fn q_without_daemon_quits_immediately_without_prompt() {
     let mut app = build_app().await;
     assert!(
-        !app.client_state.read().await.daemon_backed,
+        app.client_state.read().await.backend == Backend::InProcess,
         "in-process build is not daemon-backed"
     );
 
@@ -66,7 +67,7 @@ async fn n_at_prompt_quits_and_clears_prompt() {
     let mut app = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.daemon_backed = true;
+        cs.backend = Backend::Daemon;
         cs.quit_prompt = true;
     }
 
@@ -83,7 +84,7 @@ async fn esc_at_prompt_cancels_without_quitting() {
     let mut app = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.daemon_backed = true;
+        cs.backend = Backend::Daemon;
         cs.quit_prompt = true;
     }
 
@@ -100,7 +101,7 @@ async fn unrelated_key_at_prompt_is_swallowed() {
     let mut app = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.daemon_backed = true;
+        cs.backend = Backend::Daemon;
         cs.quit_prompt = true;
     }
 
@@ -122,7 +123,7 @@ async fn y_at_prompt_quits_and_clears_prompt() {
     let mut app = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.daemon_backed = true;
+        cs.backend = Backend::Daemon;
         cs.quit_prompt = true;
     }
 

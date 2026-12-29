@@ -1,10 +1,10 @@
 //! Settings page input: navigate every field, adjust value, save.
 
-mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -19,11 +19,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     app.handle_key(key(KeyCode::F(6))).await.unwrap();
     AppFixture {
         app,

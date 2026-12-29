@@ -1,8 +1,5 @@
 //! input_library + mouse_library failure paths: LoadArtist Err branches.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -10,6 +7,7 @@ use ferrosonic::app::App;
 use ferrosonic::subsonic::models::Artist;
 use ratatui::layout::Rect;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

@@ -4,7 +4,7 @@ type-complexity-threshold = 250
 too-many-arguments-threshold = 8
 
 disallowed-methods = [
-    { path = "std::fs::write", reason = "use temp + rename via fsync_parent_dir or atomic_write; bypass with #[allow(clippy::disallowed_methods)] + reason comment" },
+    { path = "std::fs::write", reason = "use atomic_write_bytes from io_util: a crash must not leave half a file" },
 ]
 
 # A failed unwrap, expect or panic is how a test reports a failure.

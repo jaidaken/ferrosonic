@@ -1,12 +1,10 @@
 //! Remaining input_library.rs branches: Enter on Album/Song in tree, Down arrow auto-load.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Album, Artist, Child, SearchResult3};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

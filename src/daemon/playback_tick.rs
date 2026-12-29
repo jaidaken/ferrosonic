@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
 use crate::daemon::core::DaemonCore;
+use crate::daemon::state::PlaybackState;
 use crate::ipc::protocol::DaemonEvent;
 
 /// Window after a loadfile during which mpv may still report a stale
@@ -46,22 +47,18 @@ fn next_needs_rate_switch(state: &crate::daemon::state::DaemonState) -> bool {
 
 /// Owned snapshot of every read the playback tick needs to decide an action.
 #[derive(Debug, Clone, Copy, PartialEq)]
-// Snapshot of distinct simultaneous runtime conditions; orthogonal, not a state machine.
-#[allow(clippy::struct_excessive_bools)]
 struct PlaybackTickInputs {
-    is_active: bool,
-    is_playing: bool,
+    playback: PlaybackState,
     mpv_running: bool,
     playlist_count: Option<usize>,
     playlist_pos: Option<i64>,
     mpv_idle: Option<bool>,
     queue_position: Option<usize>,
-    prebuffer_loading: bool,
-    just_loaded: bool,
-    current_is_radio: bool,
-    /// The next track decodes at a different sample rate than this one, so a
-    /// gapless hand-off would play through the device re-clock.
-    next_needs_rate_switch: bool,
+    /// A load runs, or ended so recently that mpv still reports the old idle state.
+    loading: bool,
+    /// False for a station, which has no end, and for a next track with another
+    /// sample rate: a gapless hand-off would play through the device re-clock.
+    can_preload: bool,
 }
 
 /// Outcome of one playback tick. Branch priority: Preload > `GaplessAdvance` > `AdvanceOnIdle`.
@@ -123,45 +120,35 @@ enum GaplessOutcome {
 impl DaemonCore {
     /// Collect every read the playback tick state machine needs. Read-only by design.
     async fn gather_playback_tick_inputs(self: &Arc<Self>) -> PlaybackTickInputs {
-        use crate::daemon::state::PlaybackState;
-
-        let (is_playing, is_active) = {
-            let state = self.state.read().await;
-            let pl = state.now_playing.state == PlaybackState::Playing;
-            let active = pl || state.now_playing.state == PlaybackState::Paused;
-            drop(state);
-            (pl, active)
-        };
+        let playback = self.state.read().await.now_playing.state;
 
         let mpv_running = {
             let mut mpv = self.mpv.lock().await;
             mpv.is_running()
         };
 
-        if !is_active || !mpv_running {
+        if playback == PlaybackState::Stopped || !mpv_running {
             return PlaybackTickInputs {
-                is_active,
-                is_playing,
+                playback,
                 mpv_running,
                 playlist_count: None,
                 playlist_pos: None,
                 mpv_idle: None,
                 queue_position: None,
-                prebuffer_loading: false,
-                just_loaded: false,
-                current_is_radio: false,
-                next_needs_rate_switch: false,
+                loading: false,
+                can_preload: false,
             };
         }
 
-        let (queue_position, current_is_radio, next_needs_rate_switch) = {
+        let (queue_position, can_preload) = {
             let state = self.state.read().await;
             let radio = state
                 .now_playing
                 .song
                 .as_ref()
                 .is_some_and(crate::subsonic::models::Child::is_radio);
-            (state.queue_position, radio, next_needs_rate_switch(&state))
+            let can_preload = !radio && !next_needs_rate_switch(&state);
+            (state.queue_position, can_preload)
         };
 
         let (playlist_count, playlist_pos, mpv_idle) = {
@@ -189,34 +176,30 @@ impl DaemonCore {
         );
 
         PlaybackTickInputs {
-            is_active,
-            is_playing,
+            playback,
             mpv_running,
             playlist_count,
             playlist_pos,
             mpv_idle,
             queue_position,
-            prebuffer_loading,
-            just_loaded,
-            current_is_radio,
-            next_needs_rate_switch,
+            loading: prebuffer_loading || just_loaded,
+            can_preload,
         }
     }
 
     /// Pure state-machine. Priority: Preload > `GaplessAdvance` > `AdvanceOnIdle`.
     const fn decide_playback_tick_action(inputs: &PlaybackTickInputs) -> PlaybackTickAction {
-        if !inputs.is_active || !inputs.mpv_running {
-            return PlaybackTickAction::Skip;
-        }
-        if !inputs.is_playing {
-            return PlaybackTickAction::Continue;
+        match inputs.playback {
+            _ if !inputs.mpv_running => return PlaybackTickAction::Skip,
+            PlaybackState::Stopped => return PlaybackTickAction::Skip,
+            PlaybackState::Paused => return PlaybackTickAction::Continue,
+            PlaybackState::Playing => {}
         }
 
         // Skip when preload cannot append (station, cross-rate next) or the track already ended
         // (idle): else this branch masks AdvanceOnIdle forever.
         if matches!(inputs.playlist_count, Some(1))
-            && !inputs.current_is_radio
-            && !inputs.next_needs_rate_switch
+            && inputs.can_preload
             && !matches!(inputs.mpv_idle, Some(true))
         {
             if let Some(from_pos) = inputs.queue_position {
@@ -228,8 +211,7 @@ impl DaemonCore {
             return PlaybackTickAction::GaplessAdvance;
         }
 
-        if matches!(inputs.mpv_idle, Some(true)) && !inputs.prebuffer_loading && !inputs.just_loaded
-        {
+        if matches!(inputs.mpv_idle, Some(true)) && !inputs.loading {
             return PlaybackTickAction::AdvanceOnIdle {
                 ended_pos: inputs.queue_position,
             };
@@ -349,7 +331,6 @@ impl DaemonCore {
 
     /// Emit a `PositionTick` event with mpv's current playhead.
     async fn tick_emit_position(self: &Arc<Self>) {
-        use crate::daemon::state::PlaybackState;
         let pos_opt = {
             let mut mpv = self.mpv.lock().await;
             mpv.get_time_pos().await.ok()
@@ -396,7 +377,6 @@ impl DaemonCore {
     /// tick so the cover-art fetch never blocks playback. No-op when the
     /// notifications config is off or no session bus is reachable.
     async fn tick_desktop_notification(self: &Arc<Self>) {
-        use crate::daemon::state::PlaybackState;
         let (enabled, song) = {
             let s = self.state.read().await;
             if s.now_playing.state != PlaybackState::Playing {
@@ -404,7 +384,7 @@ impl DaemonCore {
             }
             (s.config.notifications, s.now_playing.song.clone())
         };
-        let Some(song) = song.filter(|_| enabled) else {
+        let Some(song) = song.filter(|_| enabled.is_on()) else {
             return;
         };
         if !self.notifier.mark_if_changed(&song.id) {
@@ -459,7 +439,6 @@ impl DaemonCore {
     /// Codec already known for the playing track, or `None` when not Playing.
     /// Outer `Option` gates the poll; inner is the codec itself.
     async fn stream_stats_known_codec(&self) -> Option<Option<String>> {
-        use crate::daemon::state::PlaybackState;
         let np = self.state.read().await.now_playing.clone();
         (np.state == PlaybackState::Playing && np.song.is_some()).then_some(np.codec)
     }
@@ -537,20 +516,18 @@ impl DaemonCore {
 mod playback_tick_tests {
     use super::{GaplessOutcome, PlaybackTickAction, PlaybackTickInputs, TickContinuation};
     use crate::daemon::core::DaemonCore;
+    use crate::daemon::state::PlaybackState;
 
     fn baseline() -> PlaybackTickInputs {
         PlaybackTickInputs {
-            is_active: true,
-            is_playing: true,
+            playback: PlaybackState::Playing,
             mpv_running: true,
             playlist_count: Some(2),
             playlist_pos: Some(0),
             mpv_idle: Some(false),
             queue_position: Some(0),
-            prebuffer_loading: false,
-            just_loaded: false,
-            current_is_radio: false,
-            next_needs_rate_switch: false,
+            loading: false,
+            can_preload: true,
         }
     }
 
@@ -561,7 +538,7 @@ mod playback_tick_tests {
     #[test]
     fn skip_when_inactive() {
         let i = PlaybackTickInputs {
-            is_active: false,
+            playback: PlaybackState::Stopped,
             ..baseline()
         };
         assert_eq!(decide(&i), PlaybackTickAction::Skip);
@@ -580,7 +557,7 @@ mod playback_tick_tests {
     fn radio_advances_on_idle_instead_of_looping_on_preload() {
         // Without the radio guard this returns Preload every tick, so a dropped stream never advances or stops.
         let i = PlaybackTickInputs {
-            current_is_radio: true,
+            can_preload: false,
             playlist_count: Some(1),
             playlist_pos: Some(0),
             mpv_idle: Some(true),
@@ -596,7 +573,7 @@ mod playback_tick_tests {
     #[test]
     fn non_radio_preloads_with_a_single_entry_playlist_while_playing() {
         let i = PlaybackTickInputs {
-            current_is_radio: false,
+            can_preload: true,
             playlist_count: Some(1),
             playlist_pos: Some(0),
             mpv_idle: Some(false),
@@ -609,7 +586,7 @@ mod playback_tick_tests {
     #[test]
     fn continue_when_paused() {
         let i = PlaybackTickInputs {
-            is_playing: false,
+            playback: PlaybackState::Paused,
             ..baseline()
         };
         assert_eq!(decide(&i), PlaybackTickAction::Continue);
@@ -641,8 +618,7 @@ mod playback_tick_tests {
             playlist_pos: Some(0),
             mpv_idle: Some(true),
             queue_position: Some(5),
-            prebuffer_loading: false,
-            just_loaded: false,
+            loading: false,
             ..baseline()
         };
         assert_eq!(
@@ -679,22 +655,11 @@ mod playback_tick_tests {
     }
 
     #[test]
-    fn idle_suppressed_by_prebuffer_loading() {
+    fn idle_suppressed_while_loading() {
         let i = PlaybackTickInputs {
             playlist_pos: Some(0),
             mpv_idle: Some(true),
-            prebuffer_loading: true,
-            ..baseline()
-        };
-        assert_eq!(decide(&i), PlaybackTickAction::Continue);
-    }
-
-    #[test]
-    fn idle_suppressed_by_just_loaded() {
-        let i = PlaybackTickInputs {
-            playlist_pos: Some(0),
-            mpv_idle: Some(true),
-            just_loaded: true,
+            loading: true,
             ..baseline()
         };
         assert_eq!(decide(&i), PlaybackTickAction::Continue);
@@ -705,7 +670,7 @@ mod playback_tick_tests {
         let i = PlaybackTickInputs {
             playlist_count: Some(1),
             queue_position: Some(0),
-            next_needs_rate_switch: true,
+            can_preload: false,
             ..baseline()
         };
         assert_eq!(decide(&i), PlaybackTickAction::Continue);
@@ -720,7 +685,7 @@ mod playback_tick_tests {
             playlist_pos: Some(0),
             mpv_idle: Some(true),
             queue_position: Some(4),
-            next_needs_rate_switch: true,
+            can_preload: false,
             ..baseline()
         };
         assert_eq!(
@@ -817,34 +782,29 @@ mod prop {
     use proptest::prelude::*;
 
     prop_compose! {
-        fn arb_inputs()(
-            is_active in any::<bool>(),
-            is_playing in any::<bool>(),
-            mpv_running in any::<bool>(),
-            playlist_count in prop_oneof![Just(None), (0usize..8).prop_map(Some)],
-            playlist_pos in prop_oneof![Just(None), (-1i64..8).prop_map(Some)],
-            mpv_idle in prop_oneof![Just(None), any::<bool>().prop_map(Some)],
-            queue_position in prop_oneof![Just(None), (0usize..32).prop_map(Some)],
-            prebuffer_loading in any::<bool>(),
-            just_loaded in any::<bool>(),
-            current_is_radio in any::<bool>(),
-            next_needs_rate_switch in any::<bool>(),
-        ) -> PlaybackTickInputs {
-            PlaybackTickInputs {
-                is_active,
-                is_playing,
-                mpv_running,
-                playlist_count,
-                playlist_pos,
-                mpv_idle,
-                queue_position,
-                prebuffer_loading,
-                just_loaded,
-                current_is_radio,
-                next_needs_rate_switch,
-            }
-        }
-    }
+           fn arb_inputs()(
+               playback in prop_oneof![
+    Just(PlaybackState::Playing), Just(PlaybackState::Paused), Just(PlaybackState::Stopped)],
+               mpv_running in any::<bool>(),
+               playlist_count in prop_oneof![Just(None), (0usize..8).prop_map(Some)],
+               playlist_pos in prop_oneof![Just(None), (-1i64..8).prop_map(Some)],
+               mpv_idle in prop_oneof![Just(None), any::<bool>().prop_map(Some)],
+               queue_position in prop_oneof![Just(None), (0usize..32).prop_map(Some)],
+               loading in any::<bool>(),
+               can_preload in any::<bool>(),
+           ) -> PlaybackTickInputs {
+               PlaybackTickInputs {
+                   playback,
+                   mpv_running,
+                   playlist_count,
+                   playlist_pos,
+                   mpv_idle,
+                   queue_position,
+                   loading,
+                   can_preload,
+               }
+           }
+       }
 
     fn is_known_variant(action: PlaybackTickAction) -> bool {
         matches!(
@@ -858,80 +818,74 @@ mod prop {
     }
 
     proptest! {
-        #[test]
-        fn never_panics_on_arbitrary_inputs(inputs in arb_inputs()) {
-            let action = DaemonCore::decide_playback_tick_action(&inputs);
-            prop_assert!(is_known_variant(action));
-        }
+           #[test]
+           fn never_panics_on_arbitrary_inputs(inputs in arb_inputs()) {
+               let action = DaemonCore::decide_playback_tick_action(&inputs);
+               prop_assert!(is_known_variant(action));
+           }
 
-        #[test]
-        fn preload_only_when_playlist_count_one(inputs in arb_inputs()) {
-            let action = DaemonCore::decide_playback_tick_action(&inputs);
-            if let PlaybackTickAction::Preload { from_pos } = action {
-                prop_assert_eq!(inputs.playlist_count, Some(1));
-                prop_assert_eq!(Some(from_pos), inputs.queue_position);
-                prop_assert!(inputs.is_active);
-                prop_assert!(inputs.is_playing);
-                prop_assert!(inputs.mpv_running);
-            }
-        }
+           #[test]
+           fn preload_only_when_playlist_count_one(inputs in arb_inputs()) {
+               let action = DaemonCore::decide_playback_tick_action(&inputs);
+               if let PlaybackTickAction::Preload { from_pos } = action {
+                   prop_assert_eq!(inputs.playlist_count, Some(1));
+                   prop_assert_eq!(Some(from_pos), inputs.queue_position);
+                   prop_assert_eq!(inputs.playback, PlaybackState::Playing);
+                   prop_assert!(inputs.mpv_running);
+               }
+           }
 
-        #[test]
-        fn action_preconditions_hold(inputs in arb_inputs()) {
-            let action = DaemonCore::decide_playback_tick_action(&inputs);
-            match action {
-                PlaybackTickAction::Skip => {
-                    prop_assert!(!inputs.is_active || !inputs.mpv_running);
-                }
-                PlaybackTickAction::Preload { .. } => {
-                    prop_assert!(inputs.is_active && inputs.mpv_running && inputs.is_playing);
-                    prop_assert_eq!(inputs.playlist_count, Some(1));
-                    prop_assert!(inputs.queue_position.is_some());
-                    prop_assert!(!inputs.next_needs_rate_switch);
-                    prop_assert!(!inputs.current_is_radio);
-                    prop_assert_ne!(inputs.mpv_idle, Some(true));
-                }
-                PlaybackTickAction::GaplessAdvance => {
-                    prop_assert!(inputs.is_active && inputs.mpv_running && inputs.is_playing);
-                    prop_assert_eq!(inputs.playlist_pos, Some(1));
-                }
-                PlaybackTickAction::AdvanceOnIdle { ended_pos } => {
-                    prop_assert!(inputs.is_active && inputs.mpv_running && inputs.is_playing);
-                    prop_assert_eq!(inputs.mpv_idle, Some(true));
-                    prop_assert!(!inputs.prebuffer_loading);
-                    prop_assert!(!inputs.just_loaded);
-                    prop_assert_eq!(ended_pos, inputs.queue_position);
-                }
-                PlaybackTickAction::Continue => {}
-            }
-        }
+           #[test]
+           fn action_preconditions_hold(inputs in arb_inputs()) {
+               let action = DaemonCore::decide_playback_tick_action(&inputs);
+               match action {
+                   PlaybackTickAction::Skip => {
+                       prop_assert!(inputs.playback == PlaybackState::Stopped || !inputs.mpv_running);
+                   }
+                   PlaybackTickAction::Preload { .. } => {
+                       prop_assert!(inputs.mpv_running && inputs.playback == PlaybackState::Playing);
+                       prop_assert_eq!(inputs.playlist_count, Some(1));
+                       prop_assert!(inputs.queue_position.is_some());
+                       prop_assert!(inputs.can_preload);
+                       prop_assert_ne!(inputs.mpv_idle, Some(true));
+                   }
+                   PlaybackTickAction::GaplessAdvance => {
+                       prop_assert!(inputs.mpv_running && inputs.playback == PlaybackState::Playing);
+                       prop_assert_eq!(inputs.playlist_pos, Some(1));
+                   }
+                   PlaybackTickAction::AdvanceOnIdle { ended_pos } => {
+                       prop_assert!(inputs.mpv_running && inputs.playback == PlaybackState::Playing);
+                       prop_assert_eq!(inputs.mpv_idle, Some(true));
+                       prop_assert!(!inputs.loading);
+                       prop_assert_eq!(ended_pos, inputs.queue_position);
+                   }
+                   PlaybackTickAction::Continue => {}
+               }
+           }
 
-        #[test]
-        fn a_playing_track_is_never_advanced_before_mpv_goes_idle(inputs in arb_inputs()) {
-            let action = DaemonCore::decide_playback_tick_action(&inputs);
-            if inputs.mpv_idle != Some(true) {
-                let advanced = matches!(action, PlaybackTickAction::AdvanceOnIdle { .. });
-                prop_assert!(!advanced);
-            }
-        }
+           #[test]
+           fn a_playing_track_is_never_advanced_before_mpv_goes_idle(inputs in arb_inputs()) {
+               let action = DaemonCore::decide_playback_tick_action(&inputs);
+               if inputs.mpv_idle != Some(true) {
+                   let advanced = matches!(action, PlaybackTickAction::AdvanceOnIdle { .. });
+                   prop_assert!(!advanced);
+               }
+           }
 
-        #[test]
-        fn priority_preload_beats_lower_when_eligible(from_pos in 0usize..16) {
-            let inputs = PlaybackTickInputs {
-                is_active: true,
-                is_playing: true,
-                mpv_running: true,
-                playlist_count: Some(1),
-                queue_position: Some(from_pos),
-                playlist_pos: Some(1),
-                mpv_idle: Some(false),
-                prebuffer_loading: false,
-                just_loaded: false,
-                current_is_radio: false,
-                next_needs_rate_switch: false,
-            };
-            let action = DaemonCore::decide_playback_tick_action(&inputs);
-            prop_assert_eq!(action, PlaybackTickAction::Preload { from_pos });
-        }
-    }
+           #[test]
+           fn priority_preload_beats_lower_when_eligible(from_pos in 0usize..16) {
+               let inputs = PlaybackTickInputs {
+                   playback: PlaybackState::Playing,
+                   mpv_running: true,
+                   playlist_count: Some(1),
+                   queue_position: Some(from_pos),
+                   playlist_pos: Some(1),
+                   mpv_idle: Some(false),
+                   loading: false,
+    can_preload: true,
+               };
+               let action = DaemonCore::decide_playback_tick_action(&inputs);
+               prop_assert_eq!(action, PlaybackTickAction::Preload { from_pos });
+           }
+       }
 }

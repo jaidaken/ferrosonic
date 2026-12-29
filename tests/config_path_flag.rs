@@ -1,7 +1,5 @@
 //! `--config FILE` reaches the daemon and its saves; a broken config stops the start.
 
-mod common;
-
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -25,7 +23,7 @@ fn start(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
 #[test]
 #[serial]
 fn a_broken_config_stops_the_start_and_names_the_line() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let path = dir.path().join("config.toml");
     atomic_write_bytes(&path, b"Theme = \"Nord\"\nPassword = \"hunter2\n")?;
     let out = start(dir.path(), &["--standalone"])?;
@@ -47,7 +45,7 @@ fn a_broken_config_stops_the_start_and_names_the_line() -> R {
 #[tokio::test]
 #[serial]
 async fn the_daemon_uses_and_saves_the_chosen_file() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let chosen = dir.path().join("custom.toml");
     let other = dir.path().join("other.toml");
     atomic_write_bytes(&chosen, b"Theme = \"Nord\"\n")?;

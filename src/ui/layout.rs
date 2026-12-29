@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use ratatui::{
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     Frame,
 };
 
@@ -18,8 +18,6 @@ use super::{widget_cava::CavaWidget, widget_now_playing, widget_now_playing::Now
 const NOW_PLAYING_BASE: u16 = 7;
 
 /// Draw one full frame: header, page content, now-playing, footer.
-// Cohesive single match/render; splitting would fragment one logical unit.
-#[allow(clippy::too_many_lines)]
 pub fn draw(
     frame: &mut Frame<'_>,
     state: &mut AppState<'_>,
@@ -28,12 +26,12 @@ pub fn draw(
     let area = frame.area();
 
     let cava_active =
-        state.client.settings_state.cava_enabled && !state.client.cava_screen.is_empty();
+        state.client.settings_state.cava_enabled.is_on() && !state.client.cava_screen.is_empty();
     // Dynamic now-playing size: reserve the larger area only when art
     // is actually going to render. Stable across the fetch window
     // because it keys off the song's cover_art id (set on the daemon
     // before bytes arrive), not the protocol-loaded flag.
-    let art_visible = state.client.settings_state.cover_art
+    let art_visible = state.client.settings_state.cover_art.is_on()
         && state
             .daemon
             .now_playing
@@ -120,26 +118,7 @@ pub fn draw(
         Page::Settings => pages::settings::render(frame, content_area, state),
     }
 
-    // 50/50 horizontal split when art is actually visible. When no
-    // art, info uses the full inner width and re-centers naturally.
-    let art_cols = if art_visible {
-        now_playing_area.width.saturating_sub(2) / 2
-    } else {
-        0
-    };
-
-    let now_playing = NowPlayingWidget::new(&state.daemon.now_playing, colors)
-        .art_reserved_cols(art_cols)
-        .volume(state.daemon.config.volume)
-        .show_volume_slider(state.client.volume_slider_visible());
-    frame.render_widget(now_playing, now_playing_area);
-
-    if art_visible {
-        let cell_size = cover_art_state.try_lock().map_or((10, 20), |g| g.cell_size);
-        if let Some(rect) = widget_now_playing::art_rect(now_playing_area, art_cols, cell_size) {
-            cover_art::render(frame, rect, cover_art_state);
-        }
-    }
+    draw_now_playing(frame, now_playing_area, state, cover_art_state, art_visible);
 
     let footer = Footer::new(state.client.page, colors, &state.client.keymap)
         .sample_rate(state.daemon.now_playing.sample_rate)
@@ -154,5 +133,38 @@ pub fn draw(
 
     if state.client.playlist_picker.active {
         super::playlist_picker::render(frame, area, state, &colors);
+    }
+}
+
+/// Draw the now-playing strip, with the cover art beside it when there is some.
+fn draw_now_playing(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState<'_>,
+    cover_art_state: &Arc<Mutex<CoverArtState>>,
+    art_visible: bool,
+) {
+    // 50/50 horizontal split when art is actually visible. When no
+    // art, info uses the full inner width and re-centers naturally.
+    let art_cols = if art_visible {
+        area.width.saturating_sub(2) / 2
+    } else {
+        0
+    };
+
+    let now_playing = NowPlayingWidget::new(
+        &state.daemon.now_playing,
+        *state.client.settings_state.theme_colors(),
+    )
+    .art_reserved_cols(art_cols)
+    .volume(state.daemon.config.volume)
+    .show_volume_slider(state.client.volume_slider_visible());
+    frame.render_widget(now_playing, area);
+
+    if art_visible {
+        let cell_size = cover_art_state.try_lock().map_or((10, 20), |g| g.cell_size);
+        if let Some(rect) = widget_now_playing::art_rect(area, art_cols, cell_size) {
+            cover_art::render(frame, rect, cover_art_state);
+        }
     }
 }

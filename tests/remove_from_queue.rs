@@ -1,13 +1,11 @@
 //! `DaemonRequest::RemoveFromQueue` index math + playback continuity.
 //! Regression for ng#118 (removing the currently-playing song must stop or advance, not orphan).
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::DaemonRequest;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 #[tokio::test]
 #[serial]

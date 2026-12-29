@@ -1,13 +1,11 @@
 //! Playlist editing: rename / delete / add / remove / reorder map to the
 //! correct Subsonic endpoints, and the Playlists-page keys drive them.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Child, Playlist};
 use serial_test::serial;
+use testkit::TestDaemon;
 use wiremock::Request;
 
 fn key(code: KeyCode) -> KeyEvent {

@@ -1,5 +1,6 @@
 //! Settings + server-config setters; broadcast `ConfigChanged` on commit.
 
+use crate::config::Switch;
 use std::sync::Arc;
 
 use tracing::{error, warn};
@@ -203,7 +204,8 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_scrobble(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.scrobble = on).await?;
+        self.commit_config(|c| c.scrobble = Switch::from(on))
+            .await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -213,7 +215,8 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_notifications(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.notifications = on).await?;
+        self.commit_config(|c| c.notifications = Switch::from(on))
+            .await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -223,7 +226,8 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config fails.
     pub async fn set_queue_filter_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.queue_filter_enabled = on).await?;
+        self.commit_config(|c| c.queue_filter_enabled = Switch::from(on))
+            .await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -259,7 +263,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_cava_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.cava = on).await?;
+        self.commit_config(|c| c.cava = Switch::from(on)).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -269,7 +273,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_daemon_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.daemon = on).await?;
+        self.commit_config(|c| c.daemon = Switch::from(on)).await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -279,7 +283,8 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_auto_continue(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.auto_continue = on).await?;
+        self.commit_config(|c| c.auto_continue = Switch::from(on))
+            .await?;
         self.emit_config_changed().await;
         Ok(())
     }
@@ -304,7 +309,8 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config or a follow-up server request fails.
     pub async fn set_cover_art_enabled(self: &Arc<Self>, on: bool) -> Result<(), Error> {
-        self.commit_config(|c| c.cover_art = on).await?;
+        self.commit_config(|c| c.cover_art = Switch::from(on))
+            .await?;
         self.emit_config_changed().await;
         Ok(())
     }

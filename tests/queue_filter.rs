@@ -1,13 +1,12 @@
 //! Queue filter (GitHub issue #7): config shape, bulk-add dropping, single-pick bypass, auto-continue, notification.
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::{DaemonEvent, DaemonRequest, EnqueueMode};
 use ferrosonic::subsonic::models::Child;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 use tokio::sync::broadcast::Receiver;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -21,7 +20,7 @@ fn rated(id: &str, rating: Option<u8>) -> Child {
 async fn set_rules(td: &TestDaemon, rules: &[&str]) {
     let mut s = td.state.write().await;
     s.config.queue_filter = rules.iter().map(ToString::to_string).collect();
-    s.config.queue_filter_enabled = true;
+    s.config.queue_filter_enabled = Switch::On;
 }
 
 async fn queue_ids(td: &TestDaemon) -> Vec<String> {
@@ -66,7 +65,7 @@ fn write_cfg(dir: &std::path::Path, body: &str) -> Result<Config, Box<dyn std::e
 fn config_defaults_to_no_rules_and_enabled() {
     let c = Config::new();
     assert!(c.queue_filter.is_empty());
-    assert!(c.queue_filter_enabled);
+    assert!(c.queue_filter_enabled.is_on());
     assert!(c.queue_rules().is_empty());
 }
 
@@ -106,7 +105,7 @@ fn config_save_round_trips_rules_including_unparsable() -> R {
     assert!(text.contains("QueueFilter = ["), "{text}");
     let back = Config::load_from_file(&p)?;
     assert_eq!(back.queue_filter, c.queue_filter);
-    assert!(back.queue_filter_enabled);
+    assert!(back.queue_filter_enabled.is_on());
     Ok(())
 }
 
@@ -254,7 +253,7 @@ async fn replace_with_everything_filtered_leaves_queue_and_warns() -> R {
 async fn disabled_switch_lets_everything_through() -> R {
     let td = TestDaemon::new().await;
     set_rules(&td, &["rating <= 1"]).await;
-    td.state.write().await.config.queue_filter_enabled = false;
+    td.state.write().await.config.queue_filter_enabled = Switch::Off;
     let client = InProcessClient::new(td.core.clone());
     client
         .request(DaemonRequest::EnqueueSongs {
@@ -293,7 +292,7 @@ async fn auto_continue_skips_matching_songs_and_reports() -> R {
         let mut s = td.state.write().await;
         s.queue = vec![song("last", "Last")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
     }
     let mut rx = td.core.subscribe();
     let _ = td.core.advance_auto().await;
@@ -329,7 +328,7 @@ async fn auto_continue_with_everything_filtered_stops_with_error() -> R {
         let mut s = td.state.write().await;
         s.queue = vec![song("last", "Last")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
     }
     let mut rx = td.core.subscribe();
     let _ = td.core.advance_auto().await;

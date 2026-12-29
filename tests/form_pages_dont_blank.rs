@@ -1,13 +1,12 @@
 //! Regression for #23: the form pages (Settings, Server) must not go blank
 //! when the visualizer or a short terminal starves the content area.
 
-mod common;
-
-use common::render;
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::{CavaRow, Page};
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::DaemonState;
+use testkit::render;
 
 fn state(page: Page) -> (DaemonState, ClientState) {
     let config = Config::new();
@@ -22,7 +21,7 @@ fn state(page: Page) -> (DaemonState, ClientState) {
 
 fn enable_visualizer(client: &mut ClientState) {
     client.cava_available = true;
-    client.settings_state.cava_enabled = true;
+    client.settings_state.cava_enabled = Switch::On;
     client.settings_state.cava_size = 40;
     client.cava_screen = vec![CavaRow::default()];
 }

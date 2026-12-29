@@ -73,8 +73,6 @@ impl DaemonCore {
     ///
     /// # Errors
     /// Returns an `Error` if mpv control fails.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn replace_queue_and_play(
         self: &Arc<Self>,
         songs: Vec<crate::subsonic::models::Child>,
@@ -84,12 +82,12 @@ impl DaemonCore {
         let client_opt = self.subsonic.read().await.clone();
 
         let prepared = {
-            let mut state = self.state.write().await;
+            let state = &mut *self.state.write().await;
             state.queue = songs;
             state.queue_position = None;
             match (play_from, client_opt) {
                 (Some(idx), Some(client)) => self
-                    .commit_play_state_in_lock(&mut state, &client, idx)
+                    .commit_play_state_in_lock(state, &client, idx)
                     .ok()
                     .map(|(s, u)| (s, u, idx)),
                 _ => None,

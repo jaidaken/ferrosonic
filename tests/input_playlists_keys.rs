@@ -2,8 +2,6 @@
 //! the playlist/song nav stays in bounds. Closes the cargo-mutants survivors
 //! (focus == N guards + Up/Down arithmetic).
 
-mod common;
-use common::{song, RecordingClient};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
@@ -12,6 +10,7 @@ use ferrosonic::ipc::protocol::DaemonRequest;
 use ferrosonic::subsonic::models::Playlist;
 use serial_test::serial;
 use std::sync::Arc;
+use testkit::{song, RecordingClient};
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

@@ -1,11 +1,9 @@
 //! A settings change writes its own keys and keeps hand edits to the rest of the file.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::config::{paths, RepeatMode};
 use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

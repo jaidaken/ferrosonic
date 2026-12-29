@@ -1,12 +1,10 @@
 //! Buffered playback path: stream bytes to local temp, then loadfile.
 //! 0.4.0 album-switch fix relies on this; cancel-flag race covered here.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 fn payload(size: usize) -> Vec<u8> {
     vec![0u8; size]

@@ -1,11 +1,9 @@
 //! Direct SubsonicClient endpoint tests against fake_subsonic.
 
-mod common;
-
-use common::FakeSubsonic;
 use ferrosonic::error::SubsonicError;
 use ferrosonic::subsonic::client::SubsonicClient;
 use serial_test::serial;
+use testkit::FakeSubsonic;
 
 async fn build_client(fake: &FakeSubsonic) -> SubsonicClient {
     SubsonicClient::new(&fake.url(), "test", &"test".into()).unwrap()

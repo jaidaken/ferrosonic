@@ -6,15 +6,14 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::io_util::atomic_write_bytes;
 use ferrosonic::subsonic::models::Child;
 use ratatui::layout::Rect;
 use serial_test::serial;
 
-mod common;
-
-use common::TestDaemon;
+use testkit::TestDaemon;
 
 fn song(id: &str) -> Child {
     Child {
@@ -54,12 +53,12 @@ fn click(x: u16, y: u16) -> MouseEvent {
 }
 
 async fn build_queue_app() -> App {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     std::mem::forget(tempdir);
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     {
         let mut cs = app.client_state.write().await;
         cs.page = Page::Queue;
@@ -138,11 +137,11 @@ async fn queue_drag_in_content_does_not_crash() {
 #[tokio::test]
 #[serial]
 async fn mouse_on_library_with_no_panes_falls_through_safely() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     {
         let mut cs = app.client_state.write().await;
         cs.page = Page::Library;
@@ -250,8 +249,8 @@ fn ferrosonic_verbose_flag_is_accepted() {
 
 #[test]
 fn ferrosonic_config_with_missing_file_returns_error() {
-    let config_dir = common::tempdir();
-    let runtime_dir = common::tempdir();
+    let config_dir = testkit::tempdir();
+    let runtime_dir = testkit::tempdir();
     let bin = assert_cmd::cargo::cargo_bin("ferrosonic");
     let output = std::process::Command::new(&bin)
         .env("FERROSONIC_CONFIG_DIR", config_dir.path())
@@ -270,8 +269,8 @@ fn ferrosonic_config_with_missing_file_returns_error() {
 
 #[test]
 fn ferrosonic_config_with_invalid_toml_returns_error() {
-    let config_dir = common::tempdir();
-    let runtime_dir = common::tempdir();
+    let config_dir = testkit::tempdir();
+    let runtime_dir = testkit::tempdir();
     let bad = config_dir.path().join("bad.toml");
     atomic_write_bytes(&bad, "[[ this is not valid toml = =".as_bytes()).unwrap();
 
@@ -289,8 +288,8 @@ fn ferrosonic_config_with_invalid_toml_returns_error() {
 
 #[test]
 fn ferrosonic_standalone_flag_runs_without_daemon() {
-    let config_dir = common::tempdir();
-    let runtime_dir = common::tempdir();
+    let config_dir = testkit::tempdir();
+    let runtime_dir = testkit::tempdir();
     atomic_write_bytes(
         &config_dir.path().join("config.toml"),
         "BaseURL = \"\"\nUsername = \"x\"\nPassword = \"x\"\n".as_bytes(),
@@ -298,7 +297,7 @@ fn ferrosonic_standalone_flag_runs_without_daemon() {
     .unwrap();
 
     let bin = assert_cmd::cargo::cargo_bin("ferrosonic");
-    let isolated = common::tempdir();
+    let isolated = testkit::tempdir();
     let target = isolated.path().join("ferrosonic");
     std::fs::copy(&bin, &target).unwrap();
 

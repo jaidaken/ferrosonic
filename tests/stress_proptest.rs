@@ -1,11 +1,9 @@
 //! Stress proptest: random play_queue_position sequences. Excluded from mutation runs.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use proptest::prelude::*;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial]

@@ -176,10 +176,10 @@ async fn main() -> anyhow::Result<()> {
 
     let mut app = if args.standalone {
         info!("--standalone: forcing in-process mode");
-        App::new(config)
-    } else if !config.daemon {
+        App::new(&config)
+    } else if !config.daemon.is_on() {
         info!("Daemon mode disabled in config; running in-process");
-        App::new(config)
+        App::new(&config)
     } else {
         let path = socket_path();
         if let Some(client) = connect_or_spawn(&path).await {

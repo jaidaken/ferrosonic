@@ -1,13 +1,11 @@
 //! Library (music folder) selection: getMusicFolders populates state, and the
 //! selected folder scopes browse calls via musicFolderId.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Artist, MusicFolder};
 use serial_test::serial;
+use testkit::TestDaemon;
 use wiremock::Request;
 
 fn key(code: KeyCode) -> KeyEvent {

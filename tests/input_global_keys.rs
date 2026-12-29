@@ -2,7 +2,6 @@
 //! request it advertises, and the F-key / text-field routing guards hold. Uses a
 //! RecordingClient so each binding's outbound DaemonRequest is observable.
 
-mod common;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;

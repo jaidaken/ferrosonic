@@ -1,10 +1,8 @@
 //! audio/mpv.rs: every public method dispatched through fake mpv.
 
-mod common;
-
-use common::fake_mpv::FakeMpv;
 use ferrosonic::audio::mpv::MpvController;
 use serial_test::serial;
+use testkit::fake_mpv::FakeMpv;
 
 async fn ctrl_and_fake() -> (MpvController, FakeMpv) {
     let fake = FakeMpv::start().await;

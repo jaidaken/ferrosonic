@@ -1,13 +1,11 @@
 //! The daemon exits when it has no connected clients and playback is stopped,
 //! so a daemon spawned for a TUI that has gone away never stays orphaned.
 
-mod common;
-
 use std::time::Duration;
 
-use common::TestDaemon;
 use ferrosonic::daemon::state::PlaybackState;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]

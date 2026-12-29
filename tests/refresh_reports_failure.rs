@@ -1,15 +1,13 @@
 //! A refresh the music server refuses is not reported as done.
 
-mod common;
-
 use std::sync::Arc;
 
-use common::TestDaemon;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::{DaemonEvent, DaemonRequest, DaemonResponse};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]

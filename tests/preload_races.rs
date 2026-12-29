@@ -1,12 +1,10 @@
 //! Queue and repeat changes that meet a gapless track change.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 async fn playing(td: &TestDaemon, pos: usize, mode: RepeatMode) {
     let mut s = td.state.write().await;

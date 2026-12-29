@@ -1,13 +1,12 @@
 //! input_server.rs: Test Connection + Save fields via RecordingClient
 //! that returns Ok(DaemonResponse::Ok) (unexpected variant).
 
-mod common;
-
-use common::RecordingClient;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
+use testkit::RecordingClient;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);
@@ -18,7 +17,7 @@ fn key(code: KeyCode) -> KeyEvent {
 #[tokio::test]
 #[serial]
 async fn enter_on_test_connection_with_recording_client_sets_unexpected_status() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let config = Config::new();
     let client: std::sync::Arc<dyn ferrosonic::ipc::DaemonClient> = RecordingClient::new();
@@ -44,7 +43,7 @@ async fn enter_on_test_connection_with_recording_client_sets_unexpected_status()
 #[tokio::test]
 #[serial]
 async fn enter_on_save_with_recording_client_sets_connected_status() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let config = Config::new();
     let client: std::sync::Arc<dyn ferrosonic::ipc::DaemonClient> = RecordingClient::new();
@@ -70,11 +69,11 @@ async fn enter_on_save_with_recording_client_sets_connected_status() {
 #[tokio::test]
 #[serial]
 async fn server_field_text_char_branch_default_arm_unreachable_but_documented() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     app.handle_key(key(KeyCode::F(5))).await.unwrap();
     {
         let mut cs = app.client_state.write().await;

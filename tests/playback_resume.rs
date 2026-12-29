@@ -7,11 +7,9 @@
 //! fix loads at the offset (`loadfile ... start=<secs>`) so there is no seek to
 //! race. This asserts the daemon's command to mpv, via the fake mpv server.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

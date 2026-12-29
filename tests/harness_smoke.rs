@@ -1,10 +1,8 @@
 //! Smoke test for the integration harness.
 
-mod common;
-
-use common::TestDaemon;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]

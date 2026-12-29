@@ -1,9 +1,7 @@
 //! SubsonicClient error handling against fake error responses.
 
-mod common;
-
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]

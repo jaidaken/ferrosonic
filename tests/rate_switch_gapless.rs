@@ -3,13 +3,11 @@
 //! mid-music. A cross-rate next is never preloaded, so the track ends, the
 //! next one loads paused and the re-clock lands in the pre-roll silence.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 fn appends(cmds: &[Vec<Value>]) -> usize {
     cmds.iter()

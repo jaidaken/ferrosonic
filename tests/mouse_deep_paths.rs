@@ -1,12 +1,12 @@
 //! Deep mouse handler paths: QuickPlay option clicks, queue row clicks,
 //! double-click expiry, content edge cases.
 
-mod common;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::subsonic::models::Child;
 use ratatui::layout::Rect;
 use serial_test::serial;
@@ -54,11 +54,11 @@ struct AppFixture {
 }
 
 async fn build_app(page: Page) -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     {
         let mut cs = app.client_state.write().await;
         cs.page = page;
@@ -170,11 +170,11 @@ async fn double_click_on_same_song_within_500ms_plays_it() {
 #[tokio::test]
 #[serial]
 async fn quickplay_click_with_no_content_panes_is_safe() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     {
         let mut cs = app.client_state.write().await;
         cs.page = Page::QuickPlay;

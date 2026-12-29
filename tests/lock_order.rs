@@ -1,14 +1,12 @@
 //! Concurrent IPC fuzz: each task runs one DaemonRequest variant in a tight loop; if any DaemonCore lock pair is taken in opposite orders by two of these commands the workload deadlocks and the 10s timeout fires. See docs/LOCK-ORDER.md.
 
-mod common;
-
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{song, songs, TestDaemon};
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::{DaemonRequest, EnqueueMode};
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 use tokio::time::timeout;
 
 // Deadlock detector, not a latency gate (a real deadlock never completes):

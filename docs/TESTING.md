@@ -22,7 +22,7 @@ scope: every `src/*.rs` file. **NO percentage gate** (user 2026-06-14: "every pe
 
 - `cargo mutants --file <f>` = DISCOVERY, not a gate. read each survivor, judge whether a bug there would matter: real -> add a strong assert; equivalent -> document in `mutants_exclusions.md`; unreachable-boundary / timing-only / log-only -> leave it. NO kill-% target. coverage % = ignored (async per-monomorphization counting misleads anyway).
 - A1 = every test fn has 1+ strong assert (value/state/error-kind/snapshot), smoke exception only for `_renders_without_panic` w/ no observable effect.
-- UI render = STYLE-AWARE (cell fg/bg/modifier), not text-only. text-only harness hid the song-pane focus leak (fixed `2127efd`); style harness added `088f8a8` (`tests/common/render.rs` `StyledScreen`).
+- UI render = STYLE-AWARE (cell fg/bg/modifier), not text-only. text-only harness hid the song-pane focus leak (fixed `2127efd`); style harness added `088f8a8` (`testkit/src/render.rs` `StyledScreen`).
 - per-file mutation run: background via `scripts/mutants.sh --file <f>`; triage survivors -> add asserts -> re-run -> record %.
 
 ## STATUS LEGEND

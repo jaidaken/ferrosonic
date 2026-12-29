@@ -1,9 +1,7 @@
 //! `DaemonCore::search` against the fake Subsonic `search3` endpoint.
 
-mod common;
-
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]

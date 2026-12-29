@@ -254,12 +254,7 @@ pub fn encode(img: &DynamicImage, width: u16, height: u16) -> Option<Vec<Encoded
     }
 }
 
-// Bytes masked to 0xff (0..=255); try_from is not const-stable, so `as u8` is exact here.
-#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 const fn argb_to_color(c: i32) -> Color {
-    Color::Rgb(
-        ((c >> 16) & 0xff) as u8,
-        ((c >> 8) & 0xff) as u8,
-        (c & 0xff) as u8,
-    )
+    let [_alpha, red, green, blue] = c.to_be_bytes();
+    Color::Rgb(red, green, blue)
 }

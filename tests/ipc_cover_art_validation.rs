@@ -3,12 +3,10 @@
 //! fetching. Serving art for the rejected ids is the discriminator: a working
 //! guard returns empty (never fetches), a broken guard fetches and returns bytes.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::{DaemonRequest, DaemonResponse};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 async fn fetch(client: &InProcessClient, id: &str) -> Vec<u8> {
     match client

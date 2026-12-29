@@ -2,12 +2,10 @@
 //! fetches them into the library cache as synthetic `Child` entries, and
 //! playing one hands the raw stream URL to mpv instead of `rest/stream`.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::subsonic::models::{Child, InternetRadioStation};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn station(id: &str, name: &str, url: &str) -> InternetRadioStation {
     InternetRadioStation {
@@ -42,7 +40,7 @@ fn radio_child_carries_stream_url_and_prefixed_id() {
     assert_eq!(c.radio_stream_url.as_deref(), Some("http://r.example/jazz"));
     assert!(c.cover_art.is_none(), "stations have no cover art id");
     assert!(c.duration.is_none(), "live streams have no duration");
-    assert!(!common::fixtures::song("s1", "x").is_radio());
+    assert!(!testkit::fixtures::song("s1", "x").is_radio());
 }
 
 #[test]
@@ -211,7 +209,7 @@ async fn tick_does_not_preload_the_next_entry_while_a_station_plays() {
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_ping().await;
     let a = radio_child("1", "Jazz FM", "http://r.example/jazz");
-    let b = common::fixtures::song("s2", "Next Song");
+    let b = testkit::fixtures::song("s2", "Next Song");
     seed_playing_radio(&td, vec![a, b], 30.0).await;
     td.fake_mpv.set_loaded_file("http://r.example/jazz").await;
     td.fake_mpv

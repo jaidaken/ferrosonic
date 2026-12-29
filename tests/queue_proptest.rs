@@ -1,10 +1,8 @@
 //! Property tests for queue mutation invariants.
 
-mod common;
-
-use common::{song, TestDaemon};
 use proptest::prelude::*;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[derive(Debug, Clone)]
 enum Op {

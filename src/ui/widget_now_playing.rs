@@ -342,18 +342,7 @@ pub fn build_quality_string(np: &NowPlaying) -> String {
         parts.push(format!("{bits}-bit"));
     }
     if let Some(rate) = np.sample_rate {
-        let khz = f64::from(rate) / 1000.0;
-        // Exact integer-value check; floor() is exact, an epsilon compare would be wrong.
-        #[allow(clippy::float_cmp)]
-        let is_whole_khz = khz == khz.floor();
-        if is_whole_khz {
-            // f64->u32 `as` saturates; khz is a positive sample-rate/1000.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let khz_int = khz as u32;
-            parts.push(format!("{khz_int}kHz"));
-        } else {
-            parts.push(format!("{khz:.1}kHz"));
-        }
+        parts.push(crate::num::khz(rate));
     }
     if let Some(ref channels) = np.channels {
         parts.push(channels.clone());
@@ -417,9 +406,7 @@ pub fn format_speed(bps: u64) -> String {
     if bps == 0 {
         return format!("{:>6} KB/s", "--");
     }
-    // Integer-precision `as` on a value already bounded by the stream rate.
-    #[allow(clippy::cast_precision_loss)]
-    let kib = bps as f64 / 1024.0;
+    let kib = f64::from(crate::num::u32_sat(bps)) / 1024.0;
     if kib >= 1024.0 {
         format!("{:>6.1} MB/s", kib / 1024.0)
     } else {
@@ -529,9 +516,7 @@ pub fn render_progress_bar(
 
     let bar_start = start_x + time_width + 2;
     if bar_width > 0 {
-        // f64->u16 `as` saturates; bar_width*progress(0.0..=1.0) is bounded by bar_width.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let filled = (f64::from(bar_width) * progress) as u16;
+        let filled = crate::num::u16_sat(crate::num::whole(f64::from(bar_width) * progress));
 
         for x in bar_start..(bar_start + filled) {
             buf[(x, area.y)]

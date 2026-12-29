@@ -1,8 +1,4 @@
-//! Shared test harness. Imported via `mod common;` in each test.
-
-// Each integration-test binary compiles this whole harness but uses only a
-// subset of its helpers; dead_code/unused_imports here are structural, not real.
-#![allow(dead_code, unused_imports)]
+//! Fakes and helpers shared by the integration tests.
 
 pub mod fake_mpv;
 pub mod fake_subsonic;

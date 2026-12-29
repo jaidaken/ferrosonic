@@ -237,14 +237,12 @@ where
     W: AsyncWriteExt + Unpin,
 {
     let body = serde_json::to_vec(frame)?;
-    if body.len() > MAX_FRAME_BYTES {
-        return Err(FrameError::TooLarge(body.len()));
-    }
+    let len = u32::try_from(body.len())
+        .ok()
+        .filter(|_| body.len() <= MAX_FRAME_BYTES)
+        .ok_or(FrameError::TooLarge(body.len()))?;
     let mut buf = Vec::with_capacity(4 + body.len());
-    // body.len() is checked <= MAX_FRAME_BYTES (16 MiB) above, so it fits u32 exactly.
-    #[allow(clippy::cast_possible_truncation)]
-    let len_prefix = (body.len() as u32).to_le_bytes();
-    buf.extend_from_slice(&len_prefix);
+    buf.extend_from_slice(&len.to_le_bytes());
     buf.extend_from_slice(&body);
     writer.write_all(&buf).await?;
     writer.flush().await?;

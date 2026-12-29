@@ -1,10 +1,9 @@
 //! daemon/core.rs: next_track/prev_track/advance_auto with populated queue.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::config::RepeatMode;
+use ferrosonic::config::Switch;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]
@@ -25,7 +24,7 @@ async fn next_track_at_end_with_no_auto_continue_stops() {
         let mut s = td.state.write().await;
         s.queue = vec![song("a", "A")];
         s.queue_position = Some(0);
-        s.config.auto_continue = false;
+        s.config.auto_continue = Switch::Off;
         s.config.repeat_mode = RepeatMode::Off;
     }
     let _ = td.core.next_track().await;
@@ -116,7 +115,7 @@ async fn advance_auto_with_repeat_off_stops_at_end() {
         s.queue = vec![song("a", "A")];
         s.queue_position = Some(0);
         s.config.repeat_mode = RepeatMode::Off;
-        s.config.auto_continue = false;
+        s.config.auto_continue = Switch::Off;
     }
     let _ = td.core.advance_auto().await;
 }

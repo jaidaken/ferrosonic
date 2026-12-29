@@ -1,20 +1,20 @@
 //! app/input.rs: handle_event paths (Resize + Mouse + non-press keys).
 
-mod common;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
 
 async fn build_app() -> App {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     std::mem::forget(tempdir);
     let mut config = Config::new();
-    config.daemon = false;
-    App::new(config)
+    config.daemon = Switch::Off;
+    App::new(&config)
 }
 
 #[tokio::test]

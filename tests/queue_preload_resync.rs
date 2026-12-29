@@ -2,15 +2,13 @@
 //! gapless preload (slot 1) with the queue's new next track, otherwise the
 //! old preloaded audio plays while the metadata shows the new track.
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::{DaemonRequest, EnqueueMode};
 use ferrosonic::subsonic::models::Child;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 async fn set_playing(td: &TestDaemon, queue: Vec<Child>, pos: usize) {
     {

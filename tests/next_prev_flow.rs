@@ -1,13 +1,12 @@
 //! Integration tests for `next_track` and `prev_track` against the
 //! fake mpv. Verifies repeat-mode integration and gapless emit.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 async fn loadfile_paths(td: &TestDaemon) -> Vec<String> {
     td.fake_mpv
@@ -50,7 +49,7 @@ async fn next_at_end_under_repeat_off_stops_playback() {
         s.queue = songs("t", 3);
         s.queue_position = Some(2);
         s.config.repeat_mode = RepeatMode::Off;
-        s.config.auto_continue = false;
+        s.config.auto_continue = Switch::Off;
     }
 
     td.core.next_track().await.unwrap();

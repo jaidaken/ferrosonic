@@ -1,14 +1,12 @@
 //! MPRIS update_mpris_properties via the pure build_property_snapshot.
 
-mod common;
-
-use common::song;
 use ferrosonic::app::state::new_shared_daemon_state;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::state::PlaybackState;
 use ferrosonic::mpris::server::build_property_snapshot;
 use mpris_server::PlaybackStatus;
 use serial_test::serial;
+use testkit::song;
 
 #[tokio::test]
 #[serial]

@@ -108,7 +108,7 @@ fn settings_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Option<Chan
                 field,
                 before,
                 req: save_request(settings, field),
-                cava_on: settings.cava_enabled,
+                cava_on: settings.cava_enabled.is_on(),
             };
             state.client.notify(message);
             Some(change)
@@ -121,25 +121,25 @@ fn settings_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Option<Chan
 fn save_request(s: &SettingsState, field: SettingsField) -> DaemonRequest {
     match field {
         SettingsField::Theme => DaemonRequest::SetTheme(s.theme_name().to_string()),
-        SettingsField::Cava => DaemonRequest::SetCavaEnabled(s.cava_enabled),
+        SettingsField::Cava => DaemonRequest::SetCavaEnabled(s.cava_enabled.is_on()),
         SettingsField::CavaSize => DaemonRequest::SetCavaSize(s.cava_size),
         SettingsField::CavaAxes | SettingsField::CavaColors | SettingsField::CavaOption(_) => {
             DaemonRequest::SetCavaView(s.cava_view)
         }
-        SettingsField::CoverArt => DaemonRequest::SetCoverArtEnabled(s.cover_art),
+        SettingsField::CoverArt => DaemonRequest::SetCoverArtEnabled(s.cover_art.is_on()),
         SettingsField::CoverArtSize => DaemonRequest::SetCoverArtSize(s.cover_art_size),
         SettingsField::Repeat => DaemonRequest::SetRepeatMode(s.repeat_mode),
-        SettingsField::AutoContinue => DaemonRequest::SetAutoContinue(s.auto_continue),
-        SettingsField::Scrobble => DaemonRequest::SetScrobble(s.scrobble),
+        SettingsField::AutoContinue => DaemonRequest::SetAutoContinue(s.auto_continue.is_on()),
+        SettingsField::Scrobble => DaemonRequest::SetScrobble(s.scrobble.is_on()),
         SettingsField::ReplayGain | SettingsField::ReplayGainPreamp => {
             DaemonRequest::SetReplayGain {
                 mode: s.replay_gain,
                 preamp_db: s.replay_gain_preamp,
             }
         }
-        SettingsField::Daemon => DaemonRequest::SetDaemonEnabled(s.daemon_enabled),
-        SettingsField::Notifications => DaemonRequest::SetNotifications(s.notifications),
-        SettingsField::QueueFilter => DaemonRequest::SetQueueFilterEnabled(s.queue_filter),
+        SettingsField::Daemon => DaemonRequest::SetDaemonEnabled(s.daemon_enabled.is_on()),
+        SettingsField::Notifications => DaemonRequest::SetNotifications(s.notifications.is_on()),
+        SettingsField::QueueFilter => DaemonRequest::SetQueueFilterEnabled(s.queue_filter.is_on()),
     }
 }
 
@@ -236,25 +236,32 @@ fn adjust_setting(s: &mut SettingsState, field: SettingsField, step: i32) -> boo
 fn change_message(s: &SettingsState, change: SettingsField) -> String {
     match change {
         SettingsField::Theme => format!("Theme: {}", s.theme_name()),
-        SettingsField::Cava => format!("Cava: {}", on_off(s.cava_enabled)),
+        SettingsField::Cava => format!("Cava: {}", on_off(s.cava_enabled.is_on())),
         SettingsField::CavaSize => format!("Cava Size: {}%", s.cava_size),
         SettingsField::CavaColors => format!("Cava Colors: {}", s.cava_colors_text()),
         SettingsField::CavaOption(opt) => {
             format!("{}: {}", change.label(), s.cava_option_text(opt))
         }
         SettingsField::CavaAxes => format!("Cava Axes: {}", on_off(s.cava_view.axes)),
-        SettingsField::CoverArt => format!("Cover Art: {}", on_off(s.cover_art)),
+        SettingsField::CoverArt => format!("Cover Art: {}", on_off(s.cover_art.is_on())),
         SettingsField::CoverArtSize => format!("Cover Art Size: {} rows", s.cover_art_size),
         SettingsField::Repeat => format!("Repeat: {}", s.repeat_mode.label()),
-        SettingsField::AutoContinue => format!("Auto-continue: {}", on_off(s.auto_continue)),
-        SettingsField::Scrobble => format!("Scrobble: {}", on_off(s.scrobble)),
+        SettingsField::AutoContinue => {
+            format!("Auto-continue: {}", on_off(s.auto_continue.is_on()))
+        }
+        SettingsField::Scrobble => format!("Scrobble: {}", on_off(s.scrobble.is_on())),
         SettingsField::ReplayGain => format!("ReplayGain: {}", s.replay_gain.label()),
         SettingsField::ReplayGainPreamp => {
             format!("ReplayGain Preamp: {:+} dB", s.replay_gain_preamp)
         }
-        SettingsField::Daemon => format!("Daemon: {} (restart to apply)", on_off(s.daemon_enabled)),
-        SettingsField::Notifications => format!("Notifications: {}", on_off(s.notifications)),
-        SettingsField::QueueFilter => format!("Queue filter: {}", on_off(s.queue_filter)),
+        SettingsField::Daemon => format!(
+            "Daemon: {} (restart to apply)",
+            on_off(s.daemon_enabled.is_on())
+        ),
+        SettingsField::Notifications => {
+            format!("Notifications: {}", on_off(s.notifications.is_on()))
+        }
+        SettingsField::QueueFilter => format!("Queue filter: {}", on_off(s.queue_filter.is_on())),
     }
 }
 

@@ -1,6 +1,7 @@
 //! Random Config + RepeatMode values round-trip through TOML and JSON.
 
 use ferrosonic::cava_view::{CavaOption, CavaView};
+use ferrosonic::config::Switch;
 use ferrosonic::config::{Config, RepeatMode, ReplayGainMode};
 use proptest::prelude::*;
 
@@ -103,24 +104,24 @@ fn arb_config() -> impl Strategy<Value = Config> {
                 password_eval: None,
                 password_keyring: false,
                 theme,
-                cava,
+                cava: Switch::from(cava),
                 cava_size,
                 cava_overrides,
                 config_version: ferrosonic::config::CONFIG_VERSION,
-                daemon,
-                auto_continue,
+                daemon: Switch::from(daemon),
+                auto_continue: Switch::from(auto_continue),
                 repeat_mode,
-                cover_art,
+                cover_art: Switch::from(cover_art),
                 cover_art_size,
-                scrobble,
-                notifications,
+                scrobble: Switch::from(scrobble),
+                notifications: Switch::from(notifications),
                 rate_switch_delay_ms,
                 volume,
                 replay_gain,
                 replay_gain_preamp,
                 music_folder_id,
                 music_folder_chosen,
-                queue_filter_enabled,
+                queue_filter_enabled: Switch::from(queue_filter_enabled),
                 queue_filter,
                 keys: ferrosonic::config::KeysConfig::new(),
             },

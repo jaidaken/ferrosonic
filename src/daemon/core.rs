@@ -66,6 +66,16 @@ impl Drop for LoadingFlagOwner {
     }
 }
 
+/// Why a prebuffered play did not start from the downloaded file.
+enum PrebufferError {
+    /// A newer play or the shutdown ended it, or mpv refused the file.
+    Stopped,
+    /// The download broke off.
+    Failed,
+    /// The music server refused the song.
+    Refused(crate::subsonic::stream_check::StreamProblem),
+}
+
 /// RAII clear for `prebuffer_loading`. Drop clears the flag unless
 /// `disarm()` was called (cancel paths leave the gate to a newer task).
 struct PrebufferGate {
@@ -437,12 +447,9 @@ impl DaemonCore {
     }
 
     /// Flag shutdown and terminate the mpv process.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn quit_mpv(&self) {
         self.request_shutdown();
-        let mut mpv = self.mpv.lock().await;
-        let _ = mpv.quit().await;
+        let _ = self.mpv.lock().await.quit().await;
     }
 
     /// Subscribe to the daemon's event broadcast.
@@ -606,8 +613,6 @@ impl DaemonCore {
         }
     }
 
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn extend_with_random_and_play(self: &Arc<Self>) -> Result<bool, Error> {
         info!("Queue ended, auto-continuing with random songs");
         let Some(client) = self.subsonic.read().await.clone() else {
@@ -648,10 +653,10 @@ impl DaemonCore {
             }
         };
         let prepared = {
-            let mut state = self.state.write().await;
+            let state = &mut *self.state.write().await;
             let start_pos = state.queue.len();
             state.queue.extend(songs);
-            self.commit_play_state_in_lock(&mut state, &client, start_pos)
+            self.commit_play_state_in_lock(state, &client, start_pos)
                 .ok()
                 .map(|(s, u)| (s, u, start_pos))
         };
@@ -711,8 +716,6 @@ impl DaemonCore {
         Ok((song, url))
     }
 
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn dispatch_play(
         self: &Arc<Self>,
         stream_url: String,
@@ -731,10 +734,13 @@ impl DaemonCore {
                 {
                     let mut cancel_slot = self.prebuffer_cancel.lock().await;
                     let mut loading_slot = self.prebuffer_loading.lock().await;
-                    if let Some(prev) = cancel_slot.replace(cancel.clone()) {
+                    let prev = cancel_slot.replace(cancel.clone());
+                    *loading_slot = Some(loading.clone());
+                    if let Some(prev) = prev {
                         prev.store(true, Ordering::Relaxed);
                     }
-                    let _ = loading_slot.replace(loading.clone());
+                    drop(loading_slot);
+                    drop(cancel_slot);
                 }
                 let mut owner = LoadingFlagOwner::new(loading.clone());
                 {
@@ -745,6 +751,7 @@ impl DaemonCore {
                     if mpv.is_running() && !mpv.is_idle().await.unwrap_or(true) {
                         let _ = mpv.stop().await;
                     }
+                    drop(mpv);
                 }
                 self.prebuffer_and_load(stream_url, pos, loading, cancel)
                     .await;
@@ -902,10 +909,6 @@ impl DaemonCore {
     /// and run the rate-switch pre-roll. The whole file is fetched first so mpv
     /// reads the true track length; loading a still-growing file paused makes
     /// mpv treat the partial-file EOF as the track end and advance early.
-    // Cohesive single match/render; splitting would fragment one logical unit.
-    #[allow(clippy::too_many_lines)]
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     async fn prebuffer_and_load(
         self: &Arc<Self>,
         url: String,
@@ -913,14 +916,12 @@ impl DaemonCore {
         loading: Arc<AtomicBool>,
         cancel: Arc<AtomicBool>,
     ) {
-        use std::sync::Arc as StdArc;
-
         let temp = match tempfile::Builder::new()
             .prefix("ferrosonic-prebuf-")
             .suffix(".dat")
             .tempfile()
         {
-            Ok(t) => StdArc::new(t),
+            Ok(t) => Arc::new(t),
             Err(e) => {
                 error!(
                     "Pre-buffer: temp file create failed ({}); falling back to direct loadfile",
@@ -936,188 +937,156 @@ impl DaemonCore {
         // unlink. Two slots is plenty: the one mpv is currently
         // reading + the one being prepared.
         {
-            let mut files = self.prebuffer_files.lock().await;
+            let files = &mut *self.prebuffer_files.lock().await;
             files.push(temp.clone());
-            while files.len() > 2 {
-                files.remove(0);
-            }
+            let extra = files.len().saturating_sub(2);
+            files.drain(..extra);
         }
 
         let core = self.clone();
-        let cancel_task = cancel.clone();
-        let temp_task = temp.clone();
-
         tokio::spawn(async move {
-            use futures::StreamExt;
-            use std::io::Write;
-
             // RAII clears on every return: loading flag + cancel slot.
             let gate = PrebufferGate::new(loading);
             let slot_cleaner =
-                CancelSlotCleaner::new(core.prebuffer_cancel.clone(), cancel_task.clone());
+                CancelSlotCleaner::new(core.prebuffer_cancel.clone(), cancel.clone());
 
-            let path = temp_task.path().to_path_buf();
-            let path_str = path.to_string_lossy().to_string();
-            let start = std::time::Instant::now();
-
-            // Every download failure streams the track instead, unless a newer
-            // play cancelled this one: its fallback would load over that play.
-            macro_rules! stream_instead {
-                () => {{
-                    if cancel_task.load(Ordering::Relaxed) {
-                        debug!("Pre-buffer failed after cancel; skipping fallback");
-                        gate.disarm();
-                        slot_cleaner.disarm();
-                        return;
-                    }
-                    core.load_paused_and_settle(&url, preload_pos, 0.0).await;
-                    return;
-                }};
-            }
-
-            let download = core
-                .http
-                .get(&url)
-                .timeout(std::time::Duration::from_mins(1));
-            let resp = match download.send().await {
-                Ok(r) => r,
-                Err(e) => {
-                    error!("Pre-buffer fetch failed: {}", e.without_url());
-                    stream_instead!();
+            let done = match core.download_to(&url, temp.path(), &cancel).await {
+                Ok(()) => {
+                    core.play_prebuffered(temp.path(), preload_pos, &cancel)
+                        .await
                 }
+                Err(e) => Err(e),
             };
-            // A refusal is never saved as the song: mpv would fail on the
-            // error document and the queue would move on without a word.
-            let resp = match crate::subsonic::stream_check::check_stream_response(resp).await {
-                Ok(r) => r,
-                Err(problem) => {
-                    if cancel_task.load(Ordering::Relaxed) {
-                        debug!("Pre-buffer refused after cancel; a newer play owns the report");
-                        gate.disarm();
-                        slot_cleaner.disarm();
-                        return;
-                    }
+            // A newer play cancelled this one and owns the flags, the report and the player.
+            if cancel.load(Ordering::Relaxed) {
+                debug!("Pre-buffer cancelled by a newer play");
+                gate.disarm();
+                slot_cleaner.disarm();
+                return;
+            }
+            match done {
+                Ok(()) | Err(PrebufferError::Stopped) => {}
+                // Every download failure streams the track instead.
+                Err(PrebufferError::Failed) => {
+                    core.load_paused_and_settle(&url, preload_pos, 0.0).await;
+                }
+                Err(PrebufferError::Refused(problem)) => {
                     let song = core.state.read().await.now_playing.song.clone();
                     if let Some(song) = song {
                         core.report_stream_problem(&song, &problem).await;
                     } else {
                         warn!("Pre-buffer refused: {}", problem.summary);
                     }
-                    return;
                 }
-            };
-
-            let mut file = match std::fs::File::create(&path) {
-                Ok(f) => f,
-                Err(e) => {
-                    error!("Pre-buffer file open failed: {}", e);
-                    stream_instead!();
-                }
-            };
-
-            let mut bytes_written: usize = 0;
-            let mut stream = resp.bytes_stream();
-
-            loop {
-                if cancel_task.load(Ordering::Relaxed) {
-                    debug!("Pre-buffer cancelled at {} KB", bytes_written / 1024);
-                    gate.disarm();
-                    slot_cleaner.disarm();
-                    return;
-                }
-                if core.shutdown.load(Ordering::Acquire) {
-                    debug!("Pre-buffer exiting on shutdown");
-                    return;
-                }
-                let next =
-                    tokio::time::timeout(std::time::Duration::from_secs(15), stream.next()).await;
-                let Ok(chunk_opt) = next else {
-                    error!("Pre-buffer stream timeout (15s); aborting");
-                    stream_instead!();
-                };
-                let Some(chunk) = chunk_opt else { break };
-                let chunk = match chunk {
-                    Ok(c) => c,
-                    Err(e) => {
-                        error!("Pre-buffer stream error: {}", e.without_url());
-                        stream_instead!();
-                    }
-                };
-                if let Err(e) = file.write_all(&chunk) {
-                    error!("Pre-buffer write error: {}", e);
-                    stream_instead!();
-                }
-                bytes_written += chunk.len();
             }
-
-            let _ = file.flush();
-            info!(
-                "Pre-buffer download complete ({} KB in {:?}); loading",
-                bytes_written / 1024,
-                start.elapsed()
-            );
-            let (gen, pinned_before) = {
-                let mut mpv = core.mpv.lock().await;
-                if cancel_task.load(Ordering::Relaxed) {
-                    debug!("Pre-buffer cancelled before loadfile");
-                    gate.disarm();
-                    slot_cleaner.disarm();
-                    return;
-                }
-                let pinned_before = core.pipewire.lock().await.get_current_rate();
-                if let Err(e) = mpv.loadfile_paused(&path_str).await {
-                    error!("Pre-buffer loadfile failed: {}", e);
-                    return;
-                }
-                (core.stamp_loadfile(), pinned_before)
-            };
-            if cancel_task.load(Ordering::Relaxed) {
-                gate.disarm();
-                slot_cleaner.disarm();
-                return;
-            }
-            core.settle_rate_then_unpause(gen, None, pinned_before)
-                .await;
-            core.preload_next_track(preload_pos).await;
-            let _ = &slot_cleaner;
         });
+    }
+
+    /// Download `url` in full to `path`, unless `cancel` or the shutdown flag stops it.
+    async fn download_to(
+        &self,
+        url: &str,
+        path: &std::path::Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), PrebufferError> {
+        use futures::StreamExt;
+        use std::io::Write;
+
+        const STALL: std::time::Duration = std::time::Duration::from_secs(15);
+        let start = std::time::Instant::now();
+        let fail = |what: &str, why: &dyn std::fmt::Display| {
+            error!("Pre-buffer {what} failed: {why}");
+            PrebufferError::Failed
+        };
+
+        let request = self
+            .http
+            .get(url)
+            .timeout(std::time::Duration::from_mins(1));
+        let resp = request
+            .send()
+            .await
+            .map_err(|e| fail("fetch", &e.without_url()))?;
+        // A refusal is never saved as the song: mpv would fail on the
+        // error document and the queue would move on without a word.
+        let resp = crate::subsonic::stream_check::check_stream_response(resp)
+            .await
+            .map_err(PrebufferError::Refused)?;
+        let mut file = std::fs::File::create(path).map_err(|e| fail("file open", &e))?;
+        let mut stream = resp.bytes_stream();
+        let mut bytes_written = 0;
+        loop {
+            if cancel.load(Ordering::Relaxed) || self.shutdown.load(Ordering::Acquire) {
+                debug!("Pre-buffer stopped at {} KB", bytes_written / 1024);
+                return Err(PrebufferError::Stopped);
+            }
+            let next = tokio::time::timeout(STALL, stream.next())
+                .await
+                .map_err(|_elapsed| fail("stream", &"no data for 15 s"))?;
+            let Some(chunk) = next else { break };
+            let chunk = chunk.map_err(|e| fail("stream", &e.without_url()))?;
+            file.write_all(&chunk).map_err(|e| fail("write", &e))?;
+            bytes_written += chunk.len();
+        }
+        file.flush().map_err(|e| fail("write", &e))?;
+        info!(
+            "Pre-buffer download complete ({} KB in {:?}); loading",
+            bytes_written / 1024,
+            start.elapsed()
+        );
+        Ok(())
+    }
+
+    /// Load the downloaded file paused, settle the sample rate, play, and preload the next track.
+    async fn play_prebuffered(
+        self: &Arc<Self>,
+        path: &std::path::Path,
+        preload_pos: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(), PrebufferError> {
+        let (gen, pinned_before) = {
+            let mut mpv = self.mpv.lock().await;
+            if cancel.load(Ordering::Relaxed) {
+                return Err(PrebufferError::Stopped);
+            }
+            let pinned_before = self.pipewire.lock().await.get_current_rate();
+            let loaded = mpv.loadfile_paused(&path.to_string_lossy()).await;
+            if let Err(e) = loaded {
+                error!("Pre-buffer loadfile failed: {}", e);
+                return Err(PrebufferError::Stopped);
+            }
+            let gen = self.stamp_loadfile();
+            drop(mpv);
+            (gen, pinned_before)
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return Err(PrebufferError::Stopped);
+        }
+        self.settle_rate_then_unpause(gen, None, pinned_before)
+            .await;
+        self.preload_next_track(preload_pos).await;
+        Ok(())
     }
 
     /// Query mpv for sample rate / bit depth / format / channels and,
     /// if available, write them into state, drive the `PipeWire` rate
     /// switch, and emit `NowPlayingChanged`. Returns `true` when audio
     /// properties were populated this call.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn fetch_audio_properties(self: &Arc<Self>) -> bool {
-        let (sr, bd, fmt, ch) = {
-            let mut mpv = self.mpv.lock().await;
-            (
-                mpv.get_sample_rate().await.ok().flatten(),
-                mpv.get_bit_depth().await.ok().flatten(),
-                mpv.get_audio_format().await.ok().flatten(),
-                mpv.get_channels().await.ok().flatten(),
-            )
-        };
-        let Some(rate) = sr else {
+        let (Some(rate), details) = self.mpv.lock().await.audio_params().await else {
             return false;
         };
-        {
-            // Single pw lock spans the set, and we always call set_rate
-            // (no cache short-circuit) so external pw-metadata changes
-            // don't leave us silently mismatched.
-            let mut pw = self.pipewire.lock().await;
-            if let Err(e) = pw.set_rate(rate).await {
-                warn!("Failed to set PipeWire sample rate: {}", e);
-            }
+        // Set without a look at the last rate, so a change by another
+        // pw-metadata user does not leave us silently mismatched.
+        let set = self.pipewire.lock().await.set_rate(rate).await;
+        if let Err(e) = set {
+            warn!("Failed to set PipeWire sample rate: {}", e);
         }
-        {
-            let mut state = self.state.write().await;
-            state.now_playing.sample_rate = Some(rate);
-            state.now_playing.bit_depth = bd;
-            state.now_playing.format = fmt;
-            state.now_playing.channels = ch;
-        }
+        self.state
+            .write()
+            .await
+            .now_playing
+            .set_audio(rate, details);
         self.emit_now_playing().await;
         true
     }
@@ -1135,8 +1104,6 @@ impl DaemonCore {
     /// Invariant: the caller loaded the track paused; this fn starts it. Bails
     /// at each step if a newer load has superseded `gen`, so it never unpauses
     /// or re-clocks for a track that is no longer current.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn settle_rate_then_unpause(
         self: &Arc<Self>,
         gen: u64,
@@ -1146,7 +1113,7 @@ impl DaemonCore {
         if self.settle_superseded(gen) {
             return;
         }
-        let settle = if let Some((rate, bd, fmt, ch)) = self.probe_audio_params(gen).await {
+        let settle = if let Some((rate, details)) = self.probe_audio_params(gen).await {
             if self.settle_superseded(gen) {
                 return;
             }
@@ -1160,16 +1127,15 @@ impl DaemonCore {
                 let changed = pinned_before != Some(rate);
                 // Always re-issue (staleness defense vs external pw-metadata);
                 // only the settle delay is gated on an actual rate change.
-                if let Err(e) = pw.set_rate(rate).await {
+                let set = pw.set_rate(rate).await;
+                drop(pw);
+                if let Err(e) = set {
                     warn!("Failed to set PipeWire sample rate: {}", e);
                 }
                 changed
             };
-            let mut state = self.state.write().await;
-            state.now_playing.sample_rate = Some(rate);
-            state.now_playing.bit_depth = bd;
-            state.now_playing.format = fmt;
-            state.now_playing.channels = ch;
+            let state = &mut *self.state.write().await;
+            state.now_playing.set_audio(rate, details);
             changed.then(|| {
                 std::time::Duration::from_millis(u64::from(state.config.rate_switch_delay_ms))
             })
@@ -1208,29 +1174,19 @@ impl DaemonCore {
     /// rate populates, bounded so a stream that never reports still unblocks
     /// playback (the 500ms tick re-pins it). Bails early if load `gen` is
     /// superseded. Returns `(rate, bit_depth, format, channels)` once known.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     async fn probe_audio_params(
         self: &Arc<Self>,
         gen: u64,
-    ) -> Option<(u32, Option<u32>, Option<String>, Option<String>)> {
+    ) -> Option<(u32, crate::daemon::state::AudioDetails)> {
         const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
         const PROBE_MAX_ITERS: u32 = 50;
         for i in 0..PROBE_MAX_ITERS {
             if self.settle_superseded(gen) {
                 return None;
             }
-            let (sr, bd, fmt, ch) = {
-                let mut mpv = self.mpv.lock().await;
-                (
-                    mpv.get_sample_rate().await.ok().flatten(),
-                    mpv.get_bit_depth().await.ok().flatten(),
-                    mpv.get_audio_format().await.ok().flatten(),
-                    mpv.get_channels().await.ok().flatten(),
-                )
-            };
-            if let Some(rate) = sr {
-                return Some((rate, bd, fmt, ch));
+            let params = self.mpv.lock().await.audio_params().await;
+            if let (Some(rate), details) = params {
+                return Some((rate, details));
             }
             if i + 1 < PROBE_MAX_ITERS {
                 tokio::time::sleep(PROBE_INTERVAL).await;

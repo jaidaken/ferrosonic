@@ -3,14 +3,13 @@
 //! kill the "replace fn body with ()" mutants on the emit/broadcast helpers,
 //! which survive when a test exercises the op but never observes the event.
 
-mod common;
-
+use ferrosonic::config::Switch;
 use std::time::Duration;
 
-use common::{song, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::ipc::DaemonEvent;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 use tokio::sync::broadcast::Receiver;
 
 async fn recv_matching<F>(rx: &mut Receiver<DaemonEvent>, pred: F) -> bool
@@ -156,7 +155,7 @@ async fn auto_continue_with_no_random_songs_emits_an_error_notification() {
         let mut s = td.state.write().await;
         s.queue = vec![song("s1", "A")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.repeat_mode = ferrosonic::config::RepeatMode::Off;
     }
     let mut rx = td.core.subscribe();

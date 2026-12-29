@@ -135,7 +135,7 @@ impl App {
             let mut cs = self.client_state.write().await;
             // Settings shows these values even while the visualiser is off.
             cs.settings_state.cava_user = user;
-            cs.cava_available && cs.settings_state.cava_enabled
+            cs.cava_available && cs.settings_state.cava_enabled.is_on()
         };
         if wanted {
             self.restart_cava().await;
@@ -298,8 +298,6 @@ pub fn drain_into_parser<R: std::io::Read>(
 /// Pure logic: vt100 screen to `CavaRow` vec. Tests feed bytes into a
 /// `vt100::Parser` then call this directly.
 #[must_use]
-// cur_fg / cur_bg are standard, distinct foreground/background color roles.
-#[allow(clippy::similar_names)]
 pub fn screen_to_cava_rows(screen: &vt100::Screen) -> Vec<CavaRow> {
     let (rows, cols) = screen.size();
     let mut cava_screen = Vec::with_capacity(rows as usize);
@@ -307,26 +305,24 @@ pub fn screen_to_cava_rows(screen: &vt100::Screen) -> Vec<CavaRow> {
     for row in 0..rows {
         let mut spans: Vec<CavaSpan> = Vec::new();
         let mut cur_text = String::new();
-        let mut cur_fg = CavaColor::Default;
-        let mut cur_bg = CavaColor::Default;
+        let mut run_colors = (CavaColor::Default, CavaColor::Default);
 
         for col in 0..cols {
             let Some(cell) = screen.cell(row, col) else {
                 continue;
             };
-            let fg = vt100_color_to_cava(cell.fgcolor());
-            let bg = vt100_color_to_cava(cell.bgcolor());
+            let colors = (
+                vt100_color_to_cava(cell.fgcolor()),
+                vt100_color_to_cava(cell.bgcolor()),
+            );
 
-            if fg != cur_fg || bg != cur_bg {
+            if colors != run_colors {
                 if !cur_text.is_empty() {
-                    spans.push(CavaSpan {
-                        text: std::mem::take(&mut cur_text),
-                        fg: cur_fg,
-                        bg: cur_bg,
-                    });
+                    let (fg, bg) = run_colors;
+                    let text = std::mem::take(&mut cur_text);
+                    spans.push(CavaSpan { text, fg, bg });
                 }
-                cur_fg = fg;
-                cur_bg = bg;
+                run_colors = colors;
             }
 
             let contents = cell.contents();
@@ -337,11 +333,9 @@ pub fn screen_to_cava_rows(screen: &vt100::Screen) -> Vec<CavaRow> {
             }
         }
         if !cur_text.is_empty() {
-            spans.push(CavaSpan {
-                text: cur_text,
-                fg: cur_fg,
-                bg: cur_bg,
-            });
+            let (fg, bg) = run_colors;
+            let text = cur_text;
+            spans.push(CavaSpan { text, fg, bg });
         }
         cava_screen.push(CavaRow { spans });
     }

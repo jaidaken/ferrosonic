@@ -1,8 +1,8 @@
 //! App::run setup-phase test seams.
 
-mod common;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
 
 struct AppFixture {
@@ -11,11 +11,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     AppFixture {
         app,
         _tempdir: tempdir,
@@ -80,9 +80,9 @@ async fn probe_cava_unavailable_disables_cava_setting() {
     let fx = build_app().await;
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.cava_enabled = true;
+        cs.settings_state.cava_enabled = Switch::On;
     }
-    let no_path = common::tempdir();
+    let no_path = testkit::tempdir();
     let saved_path = std::env::var_os("PATH");
     std::env::set_var("PATH", no_path.path());
     fx.app.probe_cava_available().await;
@@ -94,7 +94,7 @@ async fn probe_cava_unavailable_disables_cava_setting() {
     let cs = fx.app.client_state.read().await;
     if !cs.cava_available {
         assert!(
-            !cs.settings_state.cava_enabled,
+            !cs.settings_state.cava_enabled.is_on(),
             "cava_enabled must be cleared when binary missing"
         );
     }
@@ -110,10 +110,10 @@ async fn start_mpv_with_notification_runs_without_panic() {
 #[tokio::test]
 #[serial]
 async fn start_mpv_with_no_core_in_remote_mode_is_silent() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = true;
+    config.daemon = Switch::On;
     let rec = std::sync::Arc::new(ferrosonic::ipc::client::InProcessClient::new(
         ferrosonic::daemon::DaemonCore::new(
             ferrosonic::app::state::new_shared_daemon_state(config.clone()),

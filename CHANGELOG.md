@@ -71,6 +71,32 @@
 - **Security: `zbus` 6.10 fixes RUSTSEC-2026-0724.** One malformed D-Bus message
   could cut media keys, notifications and the keychain off.
 
+- **A slow music server no longer holds the keys.** After a quarter of a second,
+  an album load, a connection test, a refresh or a star goes on in the
+  background, and playback control works at once. A late answer never replaces
+  what you opened or played after it.
+
+- **"Remove song" and "move song" change the playlist on screen.** They used the
+  highlighted playlist, so after you moved the highlight they could edit, or
+  overwrite, a different playlist. A failed edit now shows an error and puts the
+  song list back.
+
+- **A song added to the open playlist shows in it.** The next "move song" used
+  to save the old list and drop the new song.
+
+- **A killed player no longer leaves the PipeWire sample rate locked.** The next
+  start releases the lock, unless another program changed the rate since.
+
+- **Refresh without a server says so** instead of "Refreshing..." with no result.
+
+- **A failed album or playlist load keeps its error message.** "Album has no
+  songs" or "Loaded playlist (0 songs)" replaced it.
+
+- **Clicks and the mouse wheel work in the album list.** They acted on the
+  hidden artist tree.
+
+- **A client that disconnects no longer keeps an idle daemon alive.**
+
 - **A cava that stops later clears its pane** instead of leaving frozen bars.
 
 ### Changed

@@ -5,14 +5,13 @@
 //! The reopen path (bootstrap_and_pump) and the artist-row nav path both call
 //! AppState::show_playing_album; this drives the nav path end to end.
 
-mod common;
-
-use common::song;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
+use testkit::song;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);
@@ -22,11 +21,11 @@ fn key(code: KeyCode) -> KeyEvent {
 
 async fn build_app() -> App {
     let mut config = Config::new();
-    config.daemon = false;
-    let tempdir = common::tempdir();
+    config.daemon = Switch::Off;
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     std::mem::forget(tempdir);
-    App::new(config)
+    App::new(&config)
 }
 
 #[tokio::test]

@@ -1,15 +1,13 @@
 //! Synced lyrics: structuredLyrics parsing, line selection, fetch path by
 //! server extension, the once-per-song fetch, and the view's render.
 
-mod common;
-
-use common::{render_styled, song, FakeSubsonic};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::keys::Keymap;
 use ferrosonic::app::lyrics::{LyricsLoad, LyricsState, LYRICS_CACHE_CAP};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
+use ferrosonic::config::Switch;
 use ferrosonic::config::{Config, KeyValue, KeysConfig};
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::client::SubsonicClient;
@@ -17,6 +15,7 @@ use ferrosonic::subsonic::models::{LyricLine, Lyrics};
 use serde_json::json;
 use serial_test::serial;
 use std::time::Duration;
+use testkit::{render_styled, song, FakeSubsonic};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -503,14 +502,14 @@ fn cache_evicts_the_oldest_song_and_failed_fetches_retry_on_reopen() {
 // app flow
 
 async fn app_on(fake: &FakeSubsonic) -> (App, tempfile::TempDir) {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
     let mut config = Config::new();
-    config.daemon = false;
+    config.daemon = Switch::Off;
     config.base_url = fake.url();
     config.username = "test".into();
     config.password = "test".into();
-    (App::new(config), dir)
+    (App::new(&config), dir)
 }
 
 async fn wait_ready(app: &App, id: &str) -> bool {

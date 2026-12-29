@@ -1,11 +1,9 @@
 //! Stress tests: rapid concurrent operations, deterministic invariants. Included in mutation runs.
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]

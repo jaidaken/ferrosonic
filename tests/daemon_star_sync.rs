@@ -4,10 +4,8 @@
 //! `song.id == song_id` -> `!=` mutants, which the existing star tests (asserting
 //! only the RPC path) leave alive.
 
-mod common;
-
-use common::{song, TestDaemon};
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

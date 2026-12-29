@@ -2,12 +2,10 @@
 //! when the playlist actually has one (count > 1). Kills the `count > 1`
 //! boundary mutants in settings_ops; the playlist-remove command is observable.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 fn saw_playlist_remove(cmds: &[Vec<Value>]) -> bool {
     cmds.iter()

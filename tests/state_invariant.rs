@@ -1,20 +1,19 @@
 //! STATE_INVARIANT regression tests for the prompt 2.5 checklist; one test per item in docs/STABILIZATION.md section 5.
 
-mod common;
-
+use ferrosonic::config::Switch;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use common::{song, songs, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::daemon::state::PlaybackState;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 /// R1 core.rs:261. restore_queue_blocking used try_write and warned on contention; fix lifts the snapshot load into new_shared_daemon_state so it happens before the Arc<RwLock> is shared. Test asserts restoration actually lands; pre-fix this passes because construction is uncontended in tests but the silent-skip path remained reachable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn r1_restore_queue_blocking_does_not_silently_skip() {
-    let config_dir = common::tempdir();
+    let config_dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", config_dir.path());
 
     let snap = ferrosonic::daemon::persistence::QueueSnapshot {
@@ -40,7 +39,7 @@ async fn r4_update_server_config_bumps_gen_before_installing_client() {
     td.fake_subsonic.expect_playlists().await;
     td.fake_subsonic.expect_random_songs(&[]).await;
 
-    let alt = common::FakeSubsonic::start().await;
+    let alt = testkit::FakeSubsonic::start().await;
     alt.expect_ping().await;
     alt.expect_artists(&[]).await;
     alt.expect_starred().await;
@@ -339,7 +338,7 @@ async fn r1_extend_with_random_and_play_atomic_queue_extend() {
         let mut s = td.state.write().await;
         s.queue = songs("seed", 1);
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.now_playing.state = PlaybackState::Playing;
         s.now_playing.song = Some(s.queue[0].clone());
     }

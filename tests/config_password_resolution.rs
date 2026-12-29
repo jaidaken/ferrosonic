@@ -1,6 +1,5 @@
 //! config/mod.rs: password resolution priority + save/load round-trip.
 
-mod common;
 use ferrosonic::config::Config;
 use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
@@ -9,7 +8,7 @@ use std::io::Write;
 #[test]
 #[serial]
 fn ferrosonic_password_env_wins_over_inline_and_file() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let pwfile = tmp.path().join("pw.txt");
     atomic_write_bytes(&pwfile, "file-password".as_bytes()).unwrap();
     let config_path = tmp.path().join("config.toml");
@@ -35,7 +34,7 @@ PasswordFile = "{}"
 #[test]
 #[serial]
 fn password_file_wins_over_inline_when_no_env() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let pwfile = tmp.path().join("pw.txt");
     atomic_write_bytes(&pwfile, "file-password\n".as_bytes()).unwrap();
     let config_path = tmp.path().join("config.toml");
@@ -64,7 +63,7 @@ PasswordFile = "{}"
 #[test]
 #[serial]
 fn password_file_unreadable_clears_inline_to_avoid_stale_credentials() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let config_path = tmp.path().join("config.toml");
     atomic_write_bytes(
         &config_path,
@@ -84,7 +83,7 @@ PasswordFile = "/nonexistent-file"
 #[test]
 #[serial]
 fn password_file_tilde_path_expands_to_home() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("HOME", tmp.path());
     let pwfile = tmp.path().join("pw.txt");
     atomic_write_bytes(&pwfile, "tilde-resolved".as_bytes()).unwrap();
@@ -113,7 +112,7 @@ fn load_from_file_missing_path_returns_error() {
 #[test]
 #[serial]
 fn load_from_file_with_invalid_toml_returns_parse_error() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let p = tmp.path().join("broken.toml");
     let mut f = std::fs::File::create(&p).unwrap();
     f.write_all(b"this is not valid toml [[[").unwrap();
@@ -124,7 +123,7 @@ fn load_from_file_with_invalid_toml_returns_parse_error() {
 #[test]
 #[serial]
 fn save_to_file_creates_parent_directories() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let target = tmp.path().join("nested/deep/config.toml");
     let c = Config {
         base_url: "https://example.com".into(),
@@ -139,7 +138,7 @@ fn save_to_file_creates_parent_directories() {
 #[test]
 #[serial]
 fn load_default_returns_default_when_no_file() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let c = Config::load_default().expect("default config when no file");
     assert_eq!(c.base_url, "");
@@ -149,7 +148,7 @@ fn load_default_returns_default_when_no_file() {
 #[test]
 #[serial]
 fn load_default_reads_existing_file() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let p = tmp.path().join("config.toml");
     atomic_write_bytes(
@@ -201,7 +200,7 @@ fn is_configured_false_when_password_empty() {
 #[test]
 #[serial]
 fn resolved_password_does_not_leak_plaintext_through_debug() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let p = tmp.path().join("c.toml");
     atomic_write_bytes(
         &p,
@@ -226,7 +225,7 @@ Password = "super-secret-PW-123"
 #[test]
 #[serial]
 fn empty_ferrosonic_password_env_does_not_override() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let p = tmp.path().join("c.toml");
     atomic_write_bytes(
         &p,

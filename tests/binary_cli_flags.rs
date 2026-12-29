@@ -1,6 +1,5 @@
 //! Binary CLI flag handling: --help, --version, --config, --verbose.
 
-mod common;
 use assert_cmd::Command;
 use ferrosonic::io_util::atomic_write_bytes;
 use predicates::{str::contains, Predicate};
@@ -51,8 +50,8 @@ fn ferrosonic_unknown_flag_returns_nonzero_with_error_message() {
 #[test]
 #[serial]
 fn ferrosonic_explicit_config_flag_is_accepted() {
-    let config_dir = common::tempdir();
-    let runtime_dir = common::tempdir();
+    let config_dir = testkit::tempdir();
+    let runtime_dir = testkit::tempdir();
     let cfg = config_dir.path().join("custom.toml");
     atomic_write_bytes(
         &cfg,
@@ -62,7 +61,7 @@ fn ferrosonic_explicit_config_flag_is_accepted() {
     .unwrap();
 
     let bin = assert_cmd::cargo::cargo_bin("ferrosonic");
-    let isolated = common::tempdir();
+    let isolated = testkit::tempdir();
     let target = isolated.path().join("ferrosonic");
     std::fs::copy(&bin, &target).unwrap();
 

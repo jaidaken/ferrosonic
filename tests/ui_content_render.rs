@@ -3,15 +3,13 @@
 //! playing). Kills the equality, comparison, and arithmetic render mutants that
 //! the style invariants alone leave alive.
 
-mod common;
-
-use common::{render_styled, song};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::models::{Child, Playlist};
+use testkit::{render_styled, song};
 
 const W: u16 = 120;
 const H: u16 = 30;

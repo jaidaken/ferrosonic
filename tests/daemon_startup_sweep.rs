@@ -2,13 +2,11 @@
 //! prior instance. Kills the `sweep_orphan_prebuffer_files -> ()` mutant, which
 //! survives when no test observes that constructing a daemon clears them.
 
-mod common;
-
 use ferrosonic::io_util::atomic_write_bytes;
 use std::time::{Duration, SystemTime};
 
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]

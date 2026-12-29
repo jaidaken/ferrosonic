@@ -1109,6 +1109,7 @@ dependencies = [
  "strum 0.26.3",
  "strum_macros 0.26.4",
  "tempfile",
+ "testkit",
  "thiserror 2.0.21",
  "tokio",
  "tokio-test",
@@ -3646,6 +3647,19 @@ dependencies = [
  "wezterm-dynamic",
  "wezterm-input-types",
  "winapi",
+]
+
+[[package]]
+name = "testkit"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "ferrosonic-tui",
+ "ratatui",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]

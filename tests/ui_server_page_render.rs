@@ -1,12 +1,10 @@
 //! ui/pages/server.rs: render with each status keyword + selected button.
 
-mod common;
-
-use common::render;
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
+use testkit::render;
 
 fn build_state() -> (DaemonState, ClientState) {
     let config = Config::new();

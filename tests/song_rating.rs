@@ -1,11 +1,8 @@
 //! Song ratings: Subsonic userRating parse + setRating, daemon cache update + event,
 //! key handling, mirror update on SongRatingChanged, and the MPRIS xesam:userRating value.
 
-mod common;
-
 use std::sync::{Arc, Mutex};
 
-use common::{song, FakeSubsonic, RecordingClient, TestDaemon};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::keys::Keymap;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, Page};
@@ -21,6 +18,7 @@ use ferrosonic::subsonic::client::SubsonicClient;
 use ferrosonic::subsonic::models::{Child, InternetRadioStation};
 use mpris_server::Property;
 use serial_test::serial;
+use testkit::{song, FakeSubsonic, RecordingClient, TestDaemon};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

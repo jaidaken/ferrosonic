@@ -1,10 +1,10 @@
 //! Exhaustive top-level handle_key branches (input.rs).
 
-mod common;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -21,11 +21,11 @@ fn key_with_mod(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
 
 async fn build_app() -> App {
     let mut config = Config::new();
-    config.daemon = false;
-    let tempdir = common::tempdir();
+    config.daemon = Switch::Off;
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     std::mem::forget(tempdir);
-    App::new(config)
+    App::new(&config)
 }
 
 #[tokio::test]

@@ -1,12 +1,10 @@
 //! More input_library.rs branches: expanded artist + album tree items.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Album, Artist, Child, SearchResult3};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

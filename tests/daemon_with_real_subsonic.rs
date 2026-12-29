@@ -1,9 +1,7 @@
 //! daemon/core.rs with fake subsonic returning real data.
 
-mod common;
-
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]
@@ -119,7 +117,7 @@ async fn test_server_connection_succeeds_with_fake() {
 #[tokio::test]
 #[serial]
 async fn toggle_star_unstars_when_currently_starred() {
-    use common::song_starred;
+    use testkit::song_starred;
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_unstar().await;
     {
@@ -133,7 +131,7 @@ async fn toggle_star_unstars_when_currently_starred() {
 #[tokio::test]
 #[serial]
 async fn toggle_star_stars_when_currently_unstarred() {
-    use common::song;
+    use testkit::song;
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_star().await;
     {

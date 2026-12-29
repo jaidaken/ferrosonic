@@ -95,12 +95,12 @@ fn field_value(s: &SettingsState, field: SettingsField, cava_ok: bool) -> String
     }
     match field {
         SettingsField::Theme => s.theme_name().to_string(),
-        SettingsField::Cava => on_off(s.cava_enabled).to_string(),
+        SettingsField::Cava => on_off(s.cava_enabled.is_on()).to_string(),
         SettingsField::CavaSize => format!("{}%", s.cava_size),
         SettingsField::CavaAxes => on_off(s.cava_view.axes).to_string(),
         SettingsField::CavaColors => s.cava_colors_text().to_string(),
         SettingsField::CavaOption(opt) => s.cava_option_text(opt),
-        SettingsField::CoverArt => on_off(s.cover_art).to_string(),
+        SettingsField::CoverArt => on_off(s.cover_art.is_on()).to_string(),
         SettingsField::CoverArtSize => format!("{} rows", s.cover_art_size),
         SettingsField::Repeat => match s.repeat_mode {
             crate::config::RepeatMode::Off => "Off",
@@ -108,13 +108,13 @@ fn field_value(s: &SettingsState, field: SettingsField, cava_ok: bool) -> String
             crate::config::RepeatMode::All => "All",
         }
         .to_string(),
-        SettingsField::AutoContinue => on_off(s.auto_continue).to_string(),
-        SettingsField::Scrobble => on_off(s.scrobble).to_string(),
+        SettingsField::AutoContinue => on_off(s.auto_continue.is_on()).to_string(),
+        SettingsField::Scrobble => on_off(s.scrobble.is_on()).to_string(),
         SettingsField::ReplayGain => s.replay_gain.label().to_string(),
         SettingsField::ReplayGainPreamp => format!("{:+} dB", s.replay_gain_preamp),
-        SettingsField::QueueFilter => on_off(s.queue_filter).to_string(),
-        SettingsField::Daemon => on_off(s.daemon_enabled).to_string(),
-        SettingsField::Notifications => on_off(s.notifications).to_string(),
+        SettingsField::QueueFilter => on_off(s.queue_filter.is_on()).to_string(),
+        SettingsField::Daemon => on_off(s.daemon_enabled.is_on()).to_string(),
+        SettingsField::Notifications => on_off(s.notifications.is_on()).to_string(),
     }
 }
 

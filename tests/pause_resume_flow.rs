@@ -1,11 +1,9 @@
 //! pause / resume / toggle_pause transitions outside the Stopped path.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 async fn saw_cmd(td: &TestDaemon, name: &str) -> bool {
     td.fake_mpv

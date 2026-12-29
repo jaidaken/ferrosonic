@@ -3,8 +3,6 @@
 //! view-toggle and filter spawn background tasks, so tests settle the spawn
 //! (bounded yield loop) before asserting.
 
-mod common;
-
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::page_state::LibraryView;
@@ -125,7 +123,7 @@ async fn filter_search_result_for_current_gen_is_applied() {
     let search = SearchResult3 {
         artist: vec![],
         album: vec![],
-        song: vec![common::song("hit", "Hit Song")],
+        song: vec![testkit::song("hit", "Hit Song")],
     };
     let client = OverlayClient::new(vec![], vec![], Some(search));
     let mut app = app_with(client);

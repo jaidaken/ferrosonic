@@ -3,11 +3,9 @@
 //! parameter" and the track skips. Resume must fall back to a 3-arg load plus
 //! a post-load absolute seek on old mpv, and keep the 5-arg start= on >= 0.38.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 async fn seed_and_pause_at_30(td: &TestDaemon) {
     {

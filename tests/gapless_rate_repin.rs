@@ -1,13 +1,11 @@
 //! Regression: a gapless advance must clear the audio props so the tick
 //! re-probes and re-pins the new track's sample rate (bit-perfect across rates).
 
-mod common;
-
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn song(id: &str) -> ferrosonic::subsonic::models::Child {
-    common::song(id, id)
+    testkit::song(id, id)
 }
 
 #[tokio::test]

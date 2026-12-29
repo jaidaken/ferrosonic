@@ -1,11 +1,9 @@
 //! Regression coverage for the split update_playback_info: assert observable state transitions per action variant.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::json;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

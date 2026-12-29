@@ -1,12 +1,10 @@
 //! `InProcessClient::enqueue_songs` Replace/Append/InsertAfter coverage.
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use ferrosonic::ipc::client::{DaemonClient, InProcessClient};
 use ferrosonic::ipc::protocol::{DaemonRequest, DaemonResponse, EnqueueMode};
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 #[tokio::test]
 #[serial]

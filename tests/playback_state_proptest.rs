@@ -6,13 +6,11 @@
 //! and non-negative, and while Playing/Paused the now-playing song matches the
 //! song at the queue position. Slow + randomized: excluded from mutation runs.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::daemon::state::PlaybackState;
 use proptest::prelude::*;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 #[derive(Debug, Clone)]
 enum Op {

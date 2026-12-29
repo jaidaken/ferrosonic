@@ -1,17 +1,15 @@
 //! Edge cases of the library reset: failed refreshes, failed fetches, scans in
 //! progress, cover art in flight, and user input during a reload.
 
-mod common;
-
 use std::sync::Arc;
 
-use common::{render::empty_cover_art_state, TestDaemon};
 use ferrosonic::app::page_state::{AlbumSort, LibraryView};
 use ferrosonic::app::{apply_event, App};
 use ferrosonic::daemon::library_watch::{ScanPoll, ScanWatch};
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::{DaemonEvent, InProcessClient};
 use serial_test::serial;
+use testkit::{render::empty_cover_art_state, TestDaemon};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

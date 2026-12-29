@@ -1,12 +1,11 @@
 //! Library page key handlers: tree navigation, unified search, album-list view.
 
-mod common;
-use common::RecordingClient;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::page_state::LibraryView;
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::protocol::{
     DaemonEvent, DaemonRequest, DaemonResponse, EnqueueMode, IpcError,
@@ -14,6 +13,7 @@ use ferrosonic::ipc::protocol::{
 use ferrosonic::subsonic::models::{Album, Artist, Child, Playlist, SearchResult3};
 use serial_test::serial;
 use std::sync::Arc;
+use testkit::RecordingClient;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);
@@ -27,11 +27,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     app.handle_key(key(KeyCode::F(1))).await.unwrap();
     AppFixture {
         app,
@@ -298,7 +298,7 @@ async fn down_in_album_list_with_no_selection_inits_to_zero() {
 async fn tab_focuses_song_pane_when_songs_present() {
     // 850 (delete Tab|Right arm) + 852 (`delete !`)
     let app = album_list_app(RecordingClient::new(), vec![album("a0", "A")], Some(0)).await;
-    app.client_state.write().await.artists.songs = vec![common::song("s0", "S0")];
+    app.client_state.write().await.artists.songs = vec![testkit::song("s0", "S0")];
     let mut app = app;
     app.handle_key(key(KeyCode::Tab)).await.unwrap();
     assert_eq!(app.client_state.read().await.artists.focus, 1);
@@ -319,7 +319,7 @@ async fn enter_in_album_list_loads_the_highlighted_album() {
     // The pane can still hold another album; slow_server_keys.rs covers the play.
     let client = RecordingClient::new();
     let mut app = album_list_app(client.clone(), vec![album("a0", "A")], Some(0)).await;
-    app.client_state.write().await.artists.songs = vec![common::song("s0", "S0")];
+    app.client_state.write().await.artists.songs = vec![testkit::song("s0", "S0")];
     app.handle_key(key(KeyCode::Enter)).await.unwrap();
     let sent = client.requests().await;
     assert!(matches!(&sent[..], [DaemonRequest::LoadAlbum(id)] if id == "a0"));
@@ -331,7 +331,7 @@ async fn selecting_album_loads_its_songs_into_pane() {
     // 908 (fn -> ()) + 918 (`delete !`)
     let (event_tx, _) = tokio::sync::broadcast::channel(16);
     let client = Arc::new(AlbumLoadingClient {
-        songs: vec![common::song("s0", "S0"), common::song("s1", "S1")],
+        songs: vec![testkit::song("s0", "S0"), testkit::song("s1", "S1")],
         event_tx,
     });
     let mut app = App::with_remote_client(client, Config::new());
@@ -357,7 +357,7 @@ async fn song_pane_app(client: Arc<RecordingClient>, focus: usize) -> App {
         let mut cs = app.client_state.write().await;
         cs.page = Page::Library;
         cs.artists.focus = focus;
-        cs.artists.songs = vec![common::song("s0", "S0"), common::song("s1", "S1")];
+        cs.artists.songs = vec![testkit::song("s0", "S0"), testkit::song("s1", "S1")];
         cs.artists.selected_song = Some(0);
     }
     app
@@ -551,7 +551,7 @@ async fn v_loads_albums_into_the_album_list_view() {
     let (event_tx, _) = tokio::sync::broadcast::channel(16);
     let client = Arc::new(ViewLoadClient {
         albums: vec![album("a0", "A"), album("a1", "B")],
-        songs: vec![common::song("s0", "S0")],
+        songs: vec![testkit::song("s0", "S0")],
         event_tx,
     });
     let mut app = App::with_remote_client(client, Config::new());
@@ -606,7 +606,7 @@ async fn t_on_artist_shuffles_its_songs() {
     let (event_tx, _) = tokio::sync::broadcast::channel(16);
     let client = Arc::new(ArtistShuffleClient {
         albums: vec![album("alb0", "Alb")],
-        songs: vec![common::song("s0", "S0"), common::song("s1", "S1")],
+        songs: vec![testkit::song("s0", "S0"), testkit::song("s1", "S1")],
         recorded: tokio::sync::Mutex::new(Vec::new()),
         event_tx,
     });

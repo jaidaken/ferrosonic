@@ -1,18 +1,16 @@
 //! A hung daemon is told apart from a slow one, and connections are reused.
 
-mod common;
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::TestDaemon;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::frame::{read_frame, write_frame, Frame};
 use ferrosonic::ipc::protocol::{DaemonRequest, DaemonResponse, IpcError};
 use ferrosonic::ipc::server::serve;
 use ferrosonic::ipc::SocketClient;
 use serial_test::serial;
+use testkit::TestDaemon;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UnixListener, UnixStream};
 
@@ -20,7 +18,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 
 #[tokio::test]
 async fn a_hung_daemon_fails_requests_and_recovers() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let path = dir.path().join("hung.sock");
     let listener = UnixListener::bind(&path)?;
     let client = SocketClient::connect(&path).await?;
@@ -65,7 +63,7 @@ async fn a_hung_daemon_fails_requests_and_recovers() -> R {
 
 #[tokio::test]
 async fn a_request_after_the_daemon_left_fails() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let path = dir.path().join("gone.sock");
     let listener = UnixListener::bind(&path)?;
     let client = SocketClient::connect(&path).await?;

@@ -1,13 +1,11 @@
 //! mouse_library.rs branches that need real subsonic responses.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Album, Artist};
 use ratatui::layout::Rect;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn click(x: u16, y: u16) -> MouseEvent {
     MouseEvent {

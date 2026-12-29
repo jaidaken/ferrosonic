@@ -573,17 +573,11 @@ impl Child {
 
     /// Duration as `MM:SS`, or `--:--` when unknown.
     #[must_use]
-    // Named mins/secs in the Some arm read clearer than an inline map_or_else closure.
-    #[allow(clippy::option_if_let_else)]
     pub fn format_duration(&self) -> String {
-        match self.duration {
-            Some(d) => {
-                let mins = d / 60;
-                let secs = d % 60;
-                format!("{mins:02}:{secs:02}")
-            }
-            None => "--:--".to_string(),
-        }
+        self.duration.map_or_else(
+            || "--:--".to_string(),
+            |secs| format!("{:02}:{:02}", secs / 60, secs % 60),
+        )
     }
 }
 

@@ -1,14 +1,13 @@
 //! Dual-path scrobble reporting driven through the daemon scrobble tick.
 
-mod common;
-
-use common::TestDaemon;
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::state::PlaybackState;
 use serial_test::serial;
 use std::time::Duration;
+use testkit::TestDaemon;
 
 fn song(id: &str) -> ferrosonic::subsonic::models::Child {
-    common::song(id, id)
+    testkit::song(id, id)
 }
 
 /// Bounded poll until the fake server has seen a request to `path`.
@@ -104,7 +103,7 @@ async fn classic_submits_after_threshold() {
 #[tokio::test]
 #[serial]
 async fn a_failed_start_up_check_is_retried_and_selects_the_modern_path() {
-    let fake = common::FakeSubsonic::start().await;
+    let fake = testkit::FakeSubsonic::start().await;
     fake.expect_error_once(
         "getOpenSubsonicExtensions",
         40,
@@ -151,7 +150,7 @@ async fn a_failed_start_up_check_is_retried_and_selects_the_modern_path() {
 #[serial]
 async fn a_server_change_drops_the_previous_servers_capability(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let fake = common::FakeSubsonic::start().await;
+    let fake = testkit::FakeSubsonic::start().await;
     fake.expect_open_subsonic_extensions(&["playbackReport"])
         .await;
     let td = TestDaemon::new_with_fake_subsonic(fake).await;
@@ -165,7 +164,7 @@ async fn a_server_change_drops_the_previous_servers_capability(
     }
     assert!(stored, "the first server has playbackReport");
 
-    let other = common::FakeSubsonic::start().await;
+    let other = testkit::FakeSubsonic::start().await;
     other
         .expect_status_once("getOpenSubsonicExtensions", 401)
         .await;
@@ -332,7 +331,7 @@ async fn disabled_config_sends_nothing() {
     td.fake_subsonic.expect_report_playback().await;
     {
         let mut s = td.state.write().await;
-        s.config.scrobble = false;
+        s.config.scrobble = Switch::Off;
     }
 
     set_now_playing(&td, "s1", PlaybackState::Playing, 200.0, 300.0).await;

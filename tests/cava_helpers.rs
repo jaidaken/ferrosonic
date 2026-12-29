@@ -1,12 +1,12 @@
 //! cava config generation + lifecycle tests.
 
-mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::cava_pipe::generate_cava_config;
 use ferrosonic::app::App;
 use ferrosonic::cava_user::CavaUserConfig;
 use ferrosonic::cava_view::{CavaColors, CavaOption, CavaView};
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::ui::theme::ThemeData;
 use serial_test::serial;
 
@@ -199,11 +199,11 @@ fn cava_available() -> bool {
 #[tokio::test]
 #[serial]
 async fn stop_cava_on_unspawned_app_is_noop() {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     let _ = key(KeyCode::Esc);
     app.stop_cava();
 }
@@ -215,11 +215,11 @@ async fn start_cava_with_real_binary_then_stop() {
         eprintln!("skipping: cava binary not available");
         return;
     }
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     let settings = app.client_state.read().await.settings_state.clone();
     app.start_cava(&settings);
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

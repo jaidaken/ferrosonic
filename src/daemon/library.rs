@@ -116,22 +116,20 @@ impl<V: Clone> LruCache<V> {
 
 /// Compatibility shim while the rest of the codebase still uses a
 /// bare `HashMap`. New code should use `LruCache` directly.
-// Transitional shim: default-hasher HashMap only; contains_key gates LRU reorder, not insert-if-absent.
-#[allow(clippy::implicit_hasher, clippy::map_entry)]
-pub fn cache_insert<V: Clone>(
-    map: &mut HashMap<String, V>,
+pub fn cache_insert<V, S: std::hash::BuildHasher>(
+    map: &mut HashMap<String, V, S>,
     order: &mut VecDeque<String>,
     key: String,
     val: V,
     cap: usize,
 ) {
-    if map.contains_key(&key) {
+    if let Some(slot) = map.get_mut(&key) {
+        *slot = val;
         if let Some(pos) = order.iter().position(|k| k == &key) {
             if let Some(k) = order.remove(pos) {
                 order.push_back(k);
             }
         }
-        map.insert(key, val);
         return;
     }
     while map.len() >= cap {
@@ -194,5 +192,52 @@ impl LibraryCache {
             .filter(|s| s.starred.is_some())
             .map(|s| s.id.clone())
             .collect();
+    }
+}
+
+impl LibraryCache {
+    /// Cache an artist's albums.
+    pub(crate) fn cache_albums(
+        &mut self,
+        artist_id: String,
+        list: Vec<crate::subsonic::models::Album>,
+    ) {
+        cache_insert(
+            &mut self.albums_cache,
+            &mut self.albums_cache_order,
+            artist_id,
+            list,
+            ALBUMS_CACHE_CAP,
+        );
+    }
+
+    /// Cache an album's songs.
+    pub(crate) fn cache_album_songs(
+        &mut self,
+        album_id: String,
+        list: Vec<crate::subsonic::models::Child>,
+    ) {
+        cache_insert(
+            &mut self.album_songs_cache,
+            &mut self.album_songs_cache_order,
+            album_id,
+            list,
+            ALBUM_SONGS_CACHE_CAP,
+        );
+    }
+
+    /// Cache a playlist's songs.
+    pub(crate) fn cache_playlist_songs(
+        &mut self,
+        playlist_id: String,
+        list: Vec<crate::subsonic::models::Child>,
+    ) {
+        cache_insert(
+            &mut self.playlist_songs_cache,
+            &mut self.playlist_songs_cache_order,
+            playlist_id,
+            list,
+            PLAYLIST_SONGS_CACHE_CAP,
+        );
     }
 }

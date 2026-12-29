@@ -10,8 +10,6 @@ use crate::ipc::protocol::DaemonEvent;
 
 impl DaemonCore {
     /// Fetch an album's songs into the cache; empty Vec on failure.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn load_album_songs(
         self: &Arc<Self>,
         album_id: &str,
@@ -34,17 +32,12 @@ impl DaemonCore {
         match client.get_album(album_id).await {
             Ok((_album, songs)) => {
                 let cached = {
-                    let mut state = self.state.write().await;
+                    let state = &mut *self.state.write().await;
                     let current = self.cache_generation() == gen;
                     if current {
-                        let lib = &mut state.library;
-                        crate::daemon::library::cache_insert(
-                            &mut lib.album_songs_cache,
-                            &mut lib.album_songs_cache_order,
-                            album_id.to_string(),
-                            songs.clone(),
-                            crate::daemon::library::ALBUM_SONGS_CACHE_CAP,
-                        );
+                        state
+                            .library
+                            .cache_album_songs(album_id.to_string(), songs.clone());
                     }
                     current
                 };
@@ -93,8 +86,6 @@ impl DaemonCore {
     }
 
     /// Fetch a playlist's songs into the cache; empty Vec on failure.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn load_playlist_songs(
         self: &Arc<Self>,
         playlist_id: &str,
@@ -105,17 +96,12 @@ impl DaemonCore {
         match client.get_playlist(playlist_id).await {
             Ok((_pl, songs)) => {
                 let cached = {
-                    let mut state = self.state.write().await;
+                    let state = &mut *self.state.write().await;
                     let current = self.cache_generation() == gen;
                     if current {
-                        let lib = &mut state.library;
-                        crate::daemon::library::cache_insert(
-                            &mut lib.playlist_songs_cache,
-                            &mut lib.playlist_songs_cache_order,
-                            playlist_id.to_string(),
-                            songs.clone(),
-                            crate::daemon::library::PLAYLIST_SONGS_CACHE_CAP,
-                        );
+                        state
+                            .library
+                            .cache_playlist_songs(playlist_id.to_string(), songs.clone());
                     }
                     current
                 };

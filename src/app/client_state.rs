@@ -7,10 +7,18 @@ use crate::app::state::{
     QueueState, RatingTarget, ServerState, SettingsState, SongsState,
 };
 
+/// Where the daemon core runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Backend {
+    /// Inside this process; it ends with the TUI.
+    #[default]
+    InProcess,
+    /// In a separate daemon process, which outlives the TUI.
+    Daemon,
+}
+
 /// All client-local UI state; never leaves the TUI process.
 #[derive(Debug, Default)]
-// Independent UI flags (quit, daemon-backed, prompt, cava-available); orthogonal, not a state machine.
-#[allow(clippy::struct_excessive_bools)]
 pub struct ClientState {
     /// Currently displayed page.
     pub page: Page,
@@ -36,9 +44,8 @@ pub struct ClientState {
     pub should_quit: bool,
     /// Wakes the event loop when a quit arrives while it waits on terminal input.
     pub quit_wake: std::sync::Arc<tokio::sync::Notify>,
-    /// Whether playback is served by a separate daemon process (vs in-process).
-    /// Gates the quit-confirm prompt: in-process has no daemon to leave running.
-    pub daemon_backed: bool,
+    /// Who plays. Gates the quit-confirm prompt: in-process has no daemon to leave running.
+    pub backend: Backend,
     /// True while the quit-confirm prompt (stop the daemon?) is showing.
     pub quit_prompt: bool,
     /// Set after the rating prefix key; the next 0-5 key rates this target.

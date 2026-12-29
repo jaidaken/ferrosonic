@@ -3,15 +3,13 @@
 //! edge, so no layout geometry is hardcoded): the focused render must put more
 //! border_focused cells there than the unfocused render.
 
-mod common;
-
-use common::{render_styled, songs};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ratatui::layout::Rect;
+use testkit::{render_styled, songs};
 
 fn base() -> (DaemonState, ClientState) {
     let mut daemon = DaemonState::new(Config::new());

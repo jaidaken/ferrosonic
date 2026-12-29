@@ -1,10 +1,10 @@
 //! Exhaustive input_songs.rs branches (Quick Play page).
 
-mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::subsonic::models::Child;
 use serial_test::serial;
 
@@ -48,11 +48,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     app.handle_key(key(KeyCode::F(3))).await.unwrap();
     AppFixture {
         app,
@@ -483,7 +483,7 @@ async fn a_opens_playlist_picker_when_playlists_exist() {
 #[tokio::test]
 #[serial]
 async fn enter_with_out_of_range_selection_does_not_enqueue() {
-    let td = common::TestDaemon::new().await;
+    let td = testkit::TestDaemon::new().await;
     let cfg = td.state.read().await.config.clone();
     let mut app = App::with_remote_client(
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone())),

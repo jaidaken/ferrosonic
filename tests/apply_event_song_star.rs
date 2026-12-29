@@ -1,12 +1,11 @@
 //! apply_event SongStarChanged with populated state lists.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::app::App;
+use ferrosonic::config::Switch;
 use ferrosonic::ipc::DaemonEvent;
 use ferrosonic::subsonic::models::Child;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn song(id: &str) -> Child {
     Child {
@@ -143,7 +142,7 @@ async fn apply_event_now_playing_when_disabled_skips_cover_fetch() {
     let (app, td) = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = false;
+        cs.settings_state.cover_art = Switch::Off;
     }
     let ev = DaemonEvent::NowPlayingChanged(Box::new(ferrosonic::daemon::state::NowPlaying {
         song: Some({
@@ -184,7 +183,7 @@ async fn apply_event_now_playing_with_same_cover_id_skips_fetch() {
     let (app, td) = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = true;
+        cs.settings_state.cover_art = Switch::On;
     }
     let cover = std::sync::Arc::new(std::sync::Mutex::new(
         ferrosonic::ui::cover_art::CoverArtState {

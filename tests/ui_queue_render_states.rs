@@ -1,13 +1,11 @@
 //! ui/pages/queue.rs: render with current/played/starred/track-info combinations.
 
-mod common;
-
-use common::render;
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::models::Child;
+use testkit::render;
 
 fn song(id: &str, title: &str) -> Child {
     Child {

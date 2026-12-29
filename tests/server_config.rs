@@ -1,15 +1,13 @@
 //! `update_server_config` + `test_server_connection`.
 
-mod common;
-
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]
 async fn update_server_config_swaps_subsonic_client_and_refreshes_library() {
     let td = TestDaemon::new().await;
-    let new_subsonic = common::FakeSubsonic::start().await;
+    let new_subsonic = testkit::FakeSubsonic::start().await;
     new_subsonic.expect_starred_with(&["NewStar"]).await;
     new_subsonic.expect_artists(&["NewArtist"]).await;
     new_subsonic.expect_playlists().await;

@@ -1,11 +1,9 @@
 //! daemon/core.rs: update_playback_info polling branches.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use ferrosonic::daemon::state::PlaybackState;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

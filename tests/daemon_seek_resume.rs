@@ -2,14 +2,12 @@
 //! boundary. Kills playback_ops survivors that exercise these lines without
 //! asserting the position write or the mpv seek command.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 fn loadfile_paths(cmds: &[Vec<Value>]) -> Vec<String> {
     cmds.iter()

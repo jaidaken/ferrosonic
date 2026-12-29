@@ -2,8 +2,6 @@
 //! falls back to an owner-only inline write when no keychain is reachable,
 //! and the resolution chain reads the password back from the keychain.
 
-mod common;
-
 use ferrosonic::io_util::atomic_write_bytes;
 use std::sync::Arc;
 
@@ -12,7 +10,7 @@ use ferrosonic::ipc::PasswordStorage;
 use ferrosonic::secret::Secret;
 use ferrosonic::secret_store::{self, InMemoryKeyStore};
 
-use common::TestDaemon;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial_test::serial]
@@ -84,7 +82,7 @@ fn resolution_reads_password_from_keychain_when_marker_set() {
     secret_store::install_test_store(Arc::new(InMemoryKeyStore::new()));
     secret_store::store("https://nav.example", "carol", &Secret::from("kcpass")).unwrap();
 
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let path = dir.path().join("config.toml");
     atomic_write_bytes(
         &path,
@@ -103,7 +101,7 @@ fn resolution_reads_password_from_keychain_when_marker_set() {
 fn resolution_clears_password_when_marker_set_but_keychain_empty() {
     secret_store::install_test_store(Arc::new(InMemoryKeyStore::new()));
 
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let path = dir.path().join("config.toml");
     atomic_write_bytes(
         &path,

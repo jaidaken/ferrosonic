@@ -1,9 +1,7 @@
 //! daemon/core.rs: action methods (seek, volume, halt, advance).
 
-mod common;
-
-use common::{song, TestDaemon};
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

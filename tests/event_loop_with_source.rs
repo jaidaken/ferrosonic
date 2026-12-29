@@ -1,6 +1,6 @@
 //! End-to-end event loop driven by ChannelEventSource + TestBackend.
 
-mod common;
+use ferrosonic::config::Switch;
 use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -26,11 +26,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     AppFixture {
         app,
         _tempdir: tempdir,

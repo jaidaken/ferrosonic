@@ -1,8 +1,8 @@
 //! App::shutdown_subsystems: stop cava + quit mpv. Idempotent.
 
-mod common;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use serial_test::serial;
 
 struct AppFixture {
@@ -11,11 +11,11 @@ struct AppFixture {
 }
 
 async fn build_app(daemon_mode: bool) -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = daemon_mode;
-    let app = App::new(config);
+    config.daemon = Switch::from(daemon_mode);
+    let app = App::new(&config);
     AppFixture {
         app,
         _tempdir: tempdir,
@@ -42,10 +42,10 @@ async fn shutdown_subsystems_is_idempotent() {
 #[serial]
 async fn shutdown_subsystems_works_in_remote_mode_without_core() {
     use std::sync::Arc;
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = true;
+    config.daemon = Switch::On;
     let core = ferrosonic::daemon::DaemonCore::new(
         ferrosonic::app::state::new_shared_daemon_state(config.clone()),
         &config,

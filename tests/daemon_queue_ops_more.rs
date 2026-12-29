@@ -2,10 +2,8 @@
 //! the moved range, shuffle_queue keeps the current track in place, and
 //! shuffle_library replaces the queue only with a non-empty batch.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 async fn td_with_queue(n: usize, pos: usize) -> TestDaemon {
     let td = TestDaemon::new().await;

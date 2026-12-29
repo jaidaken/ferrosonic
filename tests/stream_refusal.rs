@@ -3,17 +3,15 @@
 //! the mpv load path (`end-file` with reason `error`, which covers a direct
 //! load and a gapless preload).
 
-mod common;
-
 use std::time::Duration;
 
-use common::{song, songs, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::daemon::state::PlaybackState;
 use ferrosonic::ipc::protocol::DaemonEvent;
 use ferrosonic::subsonic::models::Child;
 use serde_json::{json, Value};
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 use tokio::sync::broadcast::Receiver;
 use wiremock::ResponseTemplate;
 

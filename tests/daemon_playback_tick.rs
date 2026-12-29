@@ -2,13 +2,12 @@
 //! (the queue holds until mpv goes idle), the last track stays Playing, and
 //! the Continue tail fetches audio properties.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::json;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 #[tokio::test]
 #[serial]
@@ -52,7 +51,7 @@ async fn no_early_advance_at_the_last_track() {
         s.now_playing.duration = 2.5;
         s.now_playing.position = 1.0;
         s.config.repeat_mode = RepeatMode::Off;
-        s.config.auto_continue = false;
+        s.config.auto_continue = Switch::Off;
     }
     td.fake_mpv.set_loaded_file("local.mp3").await;
 

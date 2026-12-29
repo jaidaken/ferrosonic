@@ -1,14 +1,12 @@
 //! MPRIS PlayerInterface + RootInterface getters/setters not yet covered.
 
-mod common;
-
 use std::sync::Arc;
 
-use common::RecordingClient;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, SharedDaemonState};
 use ferrosonic::config::Config;
 use ferrosonic::mpris::server::MprisPlayer;
 use mpris_server::{LoopStatus, PlaybackRate, PlayerInterface, RootInterface};
+use testkit::RecordingClient;
 
 fn build_player() -> (MprisPlayer, Arc<RecordingClient>, SharedDaemonState) {
     let config = Config::new();

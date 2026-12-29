@@ -1,12 +1,10 @@
 //! More input_library.rs branches: empty search-result handling + 'i'/'m' edges.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Album, Child, SearchResult3};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

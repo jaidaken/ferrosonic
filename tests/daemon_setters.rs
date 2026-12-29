@@ -1,11 +1,9 @@
 //! daemon/core.rs: every set_* setting accessor and getter.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::cava_view::CavaView;
 use ferrosonic::config::RepeatMode;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -25,11 +23,11 @@ async fn set_cava_enabled_persists() -> R {
     let td = TestDaemon::new().await;
     td.core.set_cava_enabled(true).await?;
     let s = td.state.read().await;
-    assert!(s.config.cava);
+    assert!(s.config.cava.is_on());
     drop(s);
     td.core.set_cava_enabled(false).await?;
     let s = td.state.read().await;
-    assert!(!s.config.cava);
+    assert!(!s.config.cava.is_on());
     Ok(())
 }
 
@@ -38,9 +36,9 @@ async fn set_cava_enabled_persists() -> R {
 async fn set_daemon_enabled_persists() -> R {
     let td = TestDaemon::new().await;
     td.core.set_daemon_enabled(true).await?;
-    assert!(td.state.read().await.config.daemon);
+    assert!(td.state.read().await.config.daemon.is_on());
     td.core.set_daemon_enabled(false).await?;
-    assert!(!td.state.read().await.config.daemon);
+    assert!(!td.state.read().await.config.daemon.is_on());
     Ok(())
 }
 
@@ -49,9 +47,9 @@ async fn set_daemon_enabled_persists() -> R {
 async fn set_auto_continue_persists() -> R {
     let td = TestDaemon::new().await;
     td.core.set_auto_continue(true).await?;
-    assert!(td.state.read().await.config.auto_continue);
+    assert!(td.state.read().await.config.auto_continue.is_on());
     td.core.set_auto_continue(false).await?;
-    assert!(!td.state.read().await.config.auto_continue);
+    assert!(!td.state.read().await.config.auto_continue.is_on());
     Ok(())
 }
 
@@ -60,9 +58,9 @@ async fn set_auto_continue_persists() -> R {
 async fn set_notifications_persists() -> R {
     let td = TestDaemon::new().await;
     td.core.set_notifications(false).await?;
-    assert!(!td.state.read().await.config.notifications);
+    assert!(!td.state.read().await.config.notifications.is_on());
     td.core.set_notifications(true).await?;
-    assert!(td.state.read().await.config.notifications);
+    assert!(td.state.read().await.config.notifications.is_on());
     Ok(())
 }
 
@@ -71,9 +69,9 @@ async fn set_notifications_persists() -> R {
 async fn set_queue_filter_enabled_persists() -> R {
     let td = TestDaemon::new().await;
     td.core.set_queue_filter_enabled(false).await?;
-    assert!(!td.state.read().await.config.queue_filter_enabled);
+    assert!(!td.state.read().await.config.queue_filter_enabled.is_on());
     td.core.set_queue_filter_enabled(true).await?;
-    assert!(td.state.read().await.config.queue_filter_enabled);
+    assert!(td.state.read().await.config.queue_filter_enabled.is_on());
     Ok(())
 }
 
@@ -93,9 +91,9 @@ async fn set_repeat_mode_persists_and_broadcasts() -> R {
 async fn set_cover_art_enabled_persists() -> R {
     let td = TestDaemon::new().await;
     td.core.set_cover_art_enabled(false).await?;
-    assert!(!td.state.read().await.config.cover_art);
+    assert!(!td.state.read().await.config.cover_art.is_on());
     td.core.set_cover_art_enabled(true).await?;
-    assert!(td.state.read().await.config.cover_art);
+    assert!(td.state.read().await.config.cover_art.is_on());
     Ok(())
 }
 

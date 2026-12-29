@@ -6,12 +6,10 @@
 //! two seconds after a change, a fine-grained slider in place of the
 //! progress bar.
 
-mod common;
-
+use ferrosonic::config::Switch;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{fixtures::song, RecordingClient, TestDaemon};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
@@ -20,6 +18,7 @@ use ferrosonic::ipc::protocol::{DaemonEvent, DaemonRequest};
 use ferrosonic::ui::widget_now_playing::volume_bar;
 use serde_json::json;
 use serial_test::serial;
+use testkit::{fixtures::song, RecordingClient, TestDaemon};
 
 fn press(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
     let mut k = KeyEvent::new(code, mods);
@@ -34,11 +33,11 @@ struct RemoteApp {
 }
 
 async fn build_remote_app(volume: u8) -> RemoteApp {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let rec = RecordingClient::new();
     let mut config = Config::new();
-    config.daemon = true;
+    config.daemon = Switch::On;
     config.volume = volume;
     let client: Arc<dyn ferrosonic::ipc::client::DaemonClient> = rec.clone();
     let app = App::with_remote_client(client, config);
@@ -60,7 +59,7 @@ fn volume_defaults_to_100_and_round_trips_through_the_config_file() {
     let parsed: Config = toml::from_str("Volume = 72\n").expect("parse Volume");
     assert_eq!(parsed.volume, 72);
 
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
     parsed.save_default().expect("save config");
     let written = std::fs::read_to_string(dir.path().join("config.toml")).expect("read back");
@@ -274,7 +273,7 @@ async fn volume_keys_are_typed_into_text_fields_not_intercepted() {
 async fn volume_changed_event_updates_state_and_arms_the_slider() {
     let f = build_remote_app(50).await;
     let client: Arc<dyn ferrosonic::ipc::client::DaemonClient> = f.rec.clone();
-    let cover = common::render::empty_cover_art_state();
+    let cover = testkit::render::empty_cover_art_state();
 
     assert!(
         f.app.client_state.read().await.volume_adjusted_at.is_none(),
@@ -352,7 +351,7 @@ async fn quality_row_always_shows_the_volume_percent() {
     seed_playing_song(&f).await;
     let ds = f.app.daemon_state.read().await;
     let mut cs = f.app.client_state.write().await;
-    let screen = common::render::render(100, 30, &ds, &mut cs);
+    let screen = testkit::render::render(100, 30, &ds, &mut cs);
     // Right-aligned to 3 digits so 99 → 100 does not shift the centred row.
     assert!(
         screen.contains("♪  72%"),
@@ -372,7 +371,7 @@ async fn slider_replaces_the_progress_bar_while_adjusting() {
     let ds = f.app.daemon_state.read().await;
     let mut cs = f.app.client_state.write().await;
     cs.volume_adjusted_at = Some(Instant::now());
-    let screen = common::render::render(100, 30, &ds, &mut cs);
+    let screen = testkit::render::render(100, 30, &ds, &mut cs);
     assert!(screen.contains("Vol "), "slider row is labelled:\n{screen}");
     assert!(
         !screen.contains("00:30 / 03:00"),

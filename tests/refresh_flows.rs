@@ -1,9 +1,7 @@
 //! Library refresh flows: starred, random, artists, playlists.
 
-mod common;
-
-use common::{song, TestDaemon};
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

@@ -2,11 +2,9 @@
 //! song that follows the current track. A resync issues an mpv preload
 //! (loadfile), so a wrong decision is observable.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 async fn playing_td(n: usize, pos: usize) -> TestDaemon {
     let td = TestDaemon::new().await;

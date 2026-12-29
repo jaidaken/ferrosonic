@@ -1,16 +1,16 @@
 //! Bound keys drive the handlers: remaps, Page Up/Down/Home/End bounds, random album.
 
-mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
 use ferrosonic::app::App;
+use ferrosonic::config::Switch;
 use ferrosonic::config::{Config, KeyValue};
 use ferrosonic::ipc::protocol::DaemonRequest;
 use ferrosonic::subsonic::models::{Artist, Child};
 use ratatui::layout::Rect;
 use serial_test::serial;
 
-use common::RecordingClient;
+use testkit::RecordingClient;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);
@@ -28,7 +28,7 @@ fn song(id: &str) -> Child {
 
 fn config_with(keys: &[(&str, &str)]) -> Config {
     let mut config = Config::new();
-    config.daemon = false;
+    config.daemon = Switch::Off;
     for (action, k) in keys {
         config
             .keys
@@ -39,9 +39,9 @@ fn config_with(keys: &[(&str, &str)]) -> Config {
 
 /// App on the in-process client, a ten-row list pane (12 high with borders).
 async fn local_app(keys: &[(&str, &str)]) -> (App, tempfile::TempDir) {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
-    let app = App::new(config_with(keys));
+    let app = App::new(&config_with(keys));
     {
         let mut cs = app.client_state.write().await;
         let pane = Rect::new(0, 0, 80, 12);

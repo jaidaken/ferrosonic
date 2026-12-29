@@ -1,14 +1,12 @@
 //! ipc/socket_client.rs: every public path and edge case.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::protocol::DaemonRequest;
 use ferrosonic::ipc::server::serve;
 use ferrosonic::ipc::SocketClient;
 use serial_test::serial;
 use std::time::Duration;
+use testkit::TestDaemon;
 
 async fn wait_for_socket(path: &std::path::Path, ms: u64) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_millis(ms);

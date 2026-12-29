@@ -1,8 +1,6 @@
 //! pipewire CommandRunner injection: set_rate / clear_forced_rate /
 //! Drop release exercised against a fake pw-metadata.
 
-mod common;
-
 use std::os::unix::process::ExitStatusExt;
 use std::process::Output;
 use std::sync::{Arc, Mutex};
@@ -181,7 +179,7 @@ async fn without_a_pin_nothing_touches_pipewire() {
 #[tokio::test]
 #[serial_test::serial]
 async fn the_test_guard_blocks_the_real_pw_metadata() {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let mut ctrl = PipeWireController::new();
     assert!(ctrl.set_rate(48000).await.is_err());
     assert_eq!(ctrl.get_current_rate(), None);
@@ -207,7 +205,7 @@ fn killed_player_note(dir: &tempfile::TempDir, rate: &str) {
 
 #[tokio::test]
 async fn the_pin_note_lives_exactly_as_long_as_the_pin() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let runner = FakeRunner::new();
     let mut ctrl = pinning(&runner, &dir);
     ctrl.set_rate(44_100).await.unwrap();
@@ -224,7 +222,7 @@ async fn the_pin_note_lives_exactly_as_long_as_the_pin() {
 
 #[tokio::test]
 async fn a_killed_players_pin_is_released_at_the_next_start() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     killed_player_note(&dir, "44100");
     let runner = FakeRunner::new();
     runner.list_rate(44_100);
@@ -235,7 +233,7 @@ async fn a_killed_players_pin_is_released_at_the_next_start() {
 
 #[tokio::test]
 async fn a_pin_that_is_not_the_killed_players_stays() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let runner = FakeRunner::new();
     // Another program changed the rate after the kill.
     killed_player_note(&dir, "44100");
@@ -253,7 +251,7 @@ async fn a_pin_that_is_not_the_killed_players_stays() {
 
 #[tokio::test]
 async fn an_unanswered_release_is_tried_again_at_the_next_start() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     killed_player_note(&dir, "44100");
     let runner = FakeRunner::new();
     runner.fail_next_with("no PipeWire");

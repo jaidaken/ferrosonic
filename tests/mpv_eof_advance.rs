@@ -4,12 +4,10 @@
 //! skip and the `count >= 2` gapless-preload gate. Uses the `FakeMpv`
 //! unsolicited-event injection seam to push real `end-file` messages.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 fn advanced_to(cmds: &[Vec<Value>], id: &str) -> bool {
     cmds.iter().any(|c| {

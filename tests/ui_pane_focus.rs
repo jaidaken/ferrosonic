@@ -8,9 +8,6 @@
 //! mere focused>unfocused differential still satisfies; zero-when-unfocused
 //! kills it).
 
-mod common;
-
-use common::{render_styled, songs};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::state::Page;
@@ -18,6 +15,7 @@ use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use testkit::{render_styled, songs};
 
 const W: u16 = 100;
 const H: u16 = 24;

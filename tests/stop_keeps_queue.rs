@@ -1,11 +1,9 @@
 //! Regression tests for the 0.4.1 MPRIS Stop fix.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]

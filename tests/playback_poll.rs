@@ -1,12 +1,10 @@
 //! `update_playback_info` polling cycle: position tick, idle-end advance,
 //! no early advance near the end, gapless advance via playlist-pos.
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 async fn loadfile_paths(td: &TestDaemon) -> Vec<String> {
     td.fake_mpv

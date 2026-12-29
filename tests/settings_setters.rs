@@ -2,11 +2,9 @@
 //! set_cover_art_enabled, set_cover_art_size, set_cava_enabled, set_cava_size,
 //! set_volume. Verifies state mutation, persistence, and event emission.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::config::RepeatMode;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]
@@ -27,23 +25,23 @@ async fn set_repeat_mode_persists_to_state() {
 #[serial]
 async fn set_auto_continue_persists_to_state() {
     let td = TestDaemon::new().await;
-    assert!(!td.state.read().await.config.auto_continue);
+    assert!(!td.state.read().await.config.auto_continue.is_on());
 
     td.core.set_auto_continue(true).await.unwrap();
-    assert!(td.state.read().await.config.auto_continue);
+    assert!(td.state.read().await.config.auto_continue.is_on());
 
     td.core.set_auto_continue(false).await.unwrap();
-    assert!(!td.state.read().await.config.auto_continue);
+    assert!(!td.state.read().await.config.auto_continue.is_on());
 }
 
 #[tokio::test]
 #[serial]
 async fn set_daemon_enabled_persists_to_state() {
     let td = TestDaemon::new().await;
-    assert!(td.state.read().await.config.daemon);
+    assert!(td.state.read().await.config.daemon.is_on());
 
     td.core.set_daemon_enabled(false).await.unwrap();
-    assert!(!td.state.read().await.config.daemon);
+    assert!(!td.state.read().await.config.daemon.is_on());
 }
 
 #[tokio::test]
@@ -51,7 +49,7 @@ async fn set_daemon_enabled_persists_to_state() {
 async fn set_cover_art_enabled_persists() {
     let td = TestDaemon::new().await;
     td.core.set_cover_art_enabled(true).await.unwrap();
-    assert!(td.state.read().await.config.cover_art);
+    assert!(td.state.read().await.config.cover_art.is_on());
 }
 
 #[tokio::test]
@@ -67,7 +65,7 @@ async fn set_cover_art_size_persists_and_clamps() {
 async fn set_cava_enabled_persists() {
     let td = TestDaemon::new().await;
     td.core.set_cava_enabled(true).await.unwrap();
-    assert!(td.state.read().await.config.cava);
+    assert!(td.state.read().await.config.cava.is_on());
 }
 
 #[tokio::test]

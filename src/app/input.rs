@@ -1,5 +1,6 @@
 use crossterm::event::{self, Event, KeyCode};
 
+use crate::app::client_state::Backend;
 use crate::config::RepeatMode;
 use crate::error::Error;
 use crate::ipc::protocol::IpcError;
@@ -269,7 +270,7 @@ fn quit(state: &mut AppState<'_>) {
         // Results showing but box not capturing: q backs out to the
         // tree. An active box routes q to the filter above (types q).
         client.artists.exit_search();
-    } else if client.daemon_backed {
+    } else if client.backend == Backend::Daemon {
         // A separate daemon outlives the TUI, so ask whether to stop it.
         client.quit_prompt = true;
     } else {

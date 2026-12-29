@@ -1,13 +1,11 @@
 //! Playlists page render with populated state.
 
-mod common;
-
-use common::{render, song};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::models::Playlist;
+use testkit::{render, song};
 
 fn build_state() -> (DaemonState, ClientState) {
     let config = Config::new();

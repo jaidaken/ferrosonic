@@ -1,10 +1,9 @@
 //! Random album (Shift+A) honours the queue filter like every other bulk add.
 
-mod common;
-
-use common::TestDaemon;
+use ferrosonic::config::Switch;
 use ferrosonic::ipc::protocol::DaemonEvent;
 use serial_test::serial;
+use testkit::TestDaemon;
 use tokio::sync::broadcast::Receiver;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -12,7 +11,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 async fn set_rules(td: &TestDaemon, rules: &[&str]) {
     let mut s = td.state.write().await;
     s.config.queue_filter = rules.iter().map(ToString::to_string).collect();
-    s.config.queue_filter_enabled = true;
+    s.config.queue_filter_enabled = Switch::On;
 }
 
 async fn queue_ids(td: &TestDaemon) -> Vec<String> {
@@ -82,7 +81,7 @@ async fn random_album_fully_filtered_leaves_the_queue_alone() -> R {
         .expect_get_album_rated("alb", "Skits", &[("a", Some(1)), ("b", Some(1))])
         .await;
     set_rules(&td, &["rating <= 1"]).await;
-    td.state.write().await.queue = vec![common::song("keep", "Keep")];
+    td.state.write().await.queue = vec![testkit::song("keep", "Keep")];
     let mut rx = td.core.subscribe();
 
     td.core.play_random_album().await?;

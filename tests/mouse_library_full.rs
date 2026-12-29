@@ -1,10 +1,10 @@
 //! Exhaustive mouse-click branches in mouse_library.rs.
 
-mod common;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::subsonic::models::{Album, Artist, Child, SearchResult3};
 use ratatui::layout::Rect;
 use serial_test::serial;
@@ -76,11 +76,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     {
         let mut cs = app.client_state.write().await;
         cs.page = Page::Library;

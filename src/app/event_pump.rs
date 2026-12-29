@@ -47,8 +47,6 @@ pub async fn run_event_pump(
 }
 
 /// Lock order: daemon, then client. Same everywhere - avoids deadlock.
-// significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-#[allow(clippy::significant_drop_tightening)]
 pub async fn apply_event(
     daemon_state: &SharedDaemonState,
     client_state: &SharedClientState,
@@ -148,8 +146,6 @@ pub async fn apply_event(
 /// Mirror a library-cache event into `daemon_state`. Returns `None` when the
 /// event was one of these pure list/cache updates (fully handled), or gives
 /// the event back for `apply_event`'s interactive arms.
-// significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-#[allow(clippy::significant_drop_tightening)]
 async fn apply_library_event(
     daemon_state: &SharedDaemonState,
     ev: DaemonEvent,
@@ -170,26 +166,12 @@ async fn apply_library_event(
             daemon_state.write().await.library.artists = artists;
         }
         DaemonEvent::AlbumsChanged { artist_id, albums } => {
-            let mut ds = daemon_state.write().await;
-            let lib = &mut ds.library;
-            crate::daemon::library::cache_insert(
-                &mut lib.albums_cache,
-                &mut lib.albums_cache_order,
-                artist_id,
-                albums,
-                crate::daemon::library::ALBUMS_CACHE_CAP,
-            );
+            let ds = &mut *daemon_state.write().await;
+            ds.library.cache_albums(artist_id, albums);
         }
         DaemonEvent::AlbumSongsChanged { album_id, songs } => {
-            let mut ds = daemon_state.write().await;
-            let lib = &mut ds.library;
-            crate::daemon::library::cache_insert(
-                &mut lib.album_songs_cache,
-                &mut lib.album_songs_cache_order,
-                album_id,
-                songs,
-                crate::daemon::library::ALBUM_SONGS_CACHE_CAP,
-            );
+            let ds = &mut *daemon_state.write().await;
+            ds.library.cache_album_songs(album_id, songs);
         }
         DaemonEvent::PlaylistsChanged(playlists) => {
             daemon_state.write().await.library.playlists = playlists;
@@ -198,15 +180,8 @@ async fn apply_library_event(
             daemon_state.write().await.library.music_folders = folders;
         }
         DaemonEvent::PlaylistSongsChanged { playlist_id, songs } => {
-            let mut ds = daemon_state.write().await;
-            let lib = &mut ds.library;
-            crate::daemon::library::cache_insert(
-                &mut lib.playlist_songs_cache,
-                &mut lib.playlist_songs_cache_order,
-                playlist_id,
-                songs,
-                crate::daemon::library::PLAYLIST_SONGS_CACHE_CAP,
-            );
+            let ds = &mut *daemon_state.write().await;
+            ds.library.cache_playlist_songs(playlist_id, songs);
         }
         other => return Some(other),
     }
@@ -314,16 +289,8 @@ async fn reload_expanded_artists(
     while let Some((artist_id, reply)) = replies.next().await {
         match reply {
             Ok(DaemonResponse::ArtistAlbums(albums)) => {
-                let mut ds = daemon_state.write().await;
-                let lib = &mut ds.library;
-                crate::daemon::library::cache_insert(
-                    &mut lib.albums_cache,
-                    &mut lib.albums_cache_order,
-                    artist_id,
-                    albums,
-                    crate::daemon::library::ALBUMS_CACHE_CAP,
-                );
-                drop(ds);
+                let ds = &mut *daemon_state.write().await;
+                ds.library.cache_albums(artist_id, albums);
             }
             Ok(other) => warn!("LoadArtist after a library reset: unexpected {:?}", other),
             Err(e) => warn!("LoadArtist {artist_id} after a library reset failed: {e}"),
@@ -377,7 +344,7 @@ async fn apply_now_playing_changed(
         ds.now_playing = np;
         enabled
     };
-    if cover_art_enabled {
+    if cover_art_enabled.is_on() {
         if let Some(id) = new_cover_id {
             let should_fetch = {
                 let mut guard = cover_art
@@ -467,7 +434,7 @@ async fn apply_config_changed(
         cs.settings_state.queue_filter = queue_filter;
     }
 
-    if cover_art_enabled {
+    if cover_art_enabled.is_on() {
         let current_id = {
             let ds = daemon_state.read().await;
             ds.now_playing

@@ -1,11 +1,10 @@
 //! Mouse clicks on header regions: tab switching and player buttons.
 
-mod common;
-
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ratatui::layout::Rect;
 use serial_test::serial;
 
@@ -15,11 +14,11 @@ struct AppFixture {
 }
 
 async fn build_app() -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     AppFixture {
         app,
         _tempdir: tempdir,
@@ -87,7 +86,7 @@ async fn click_on_stop_button_clears_the_queue() {
     seed_header(&fx.app).await;
     {
         let mut ds = fx.app.daemon_state.write().await;
-        ds.queue = common::songs("t", 3);
+        ds.queue = testkit::songs("t", 3);
         ds.queue_position = Some(1);
     }
 

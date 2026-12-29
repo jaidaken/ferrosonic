@@ -58,10 +58,10 @@ impl DaemonClient for InProcessClient {
             Q::PlayQueueIndex(pos) => done(core.play_queue_position(pos, PlayMode::Direct).await),
             Q::RemoveFromQueue(pos) => self.handle_remove_from_queue(pos).await,
             Q::ClearQueue => done(core.stop_playback().await),
-            Q::ShuffleQueue => Ok(ack(core.shuffle_queue().await)),
+            Q::ShuffleQueue => Ok(self.shuffle_queue().await),
             Q::ShuffleLibrary => done(core.shuffle_library().await),
             Q::PlayRandomAlbum => done(core.play_random_album().await),
-            Q::MoveQueueItem { from, to } => Ok(ack(core.move_queue_item(from, to).await)),
+            Q::MoveQueueItem { from, to } => Ok(self.move_queue_item(from, to).await),
             Q::ClearQueueHistory => {
                 let removed = core.clear_queue_history().await;
                 Ok(DaemonResponse::HistoryCleared(removed))
@@ -134,7 +134,7 @@ impl DaemonClient for InProcessClient {
                 let lyrics = core.get_lyrics(&id, &artist, &title).await?;
                 Ok(DaemonResponse::Lyrics(lyrics))
             }
-            Q::Subscribe => Ok(ack(warn!("Subscribe sent as a request; ignored"))),
+            Q::Subscribe => Ok(Self::ignore_subscribe()),
             Q::Snapshot => Ok(DaemonResponse::Snapshot(Box::new(core.snapshot().await))),
             Q::Shutdown => self.handle_shutdown().await,
             Q::Ping => Ok(DaemonResponse::Pong),
@@ -147,8 +147,6 @@ impl DaemonClient for InProcessClient {
 }
 
 impl InProcessClient {
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     async fn enqueue_songs(
         &self,
         songs: Vec<crate::subsonic::models::Child>,
@@ -161,35 +159,14 @@ impl InProcessClient {
             EnqueueMode::Replace { play_from } => self.replace_queue(songs, play_from).await?,
             EnqueueMode::PlayPicked(i) => self.replace_queue(songs, Some(i)).await?,
             EnqueueMode::Append => {
-                let resync = {
-                    let mut state = self.core.state.write().await;
-                    let old_len = state.queue.len();
-                    state.queue.extend(songs);
-                    // The appended block becomes the next track only when the
-                    // current track was the last entry.
-                    matches!(state.queue_position, Some(cur) if cur + 1 == old_len)
-                };
+                let resync = self.core.state.write().await.append(songs);
                 self.core.broadcast_queue_changed().await;
                 if resync {
                     self.core.resync_gapless_preload().await;
                 }
             }
             EnqueueMode::InsertAfter(pos) => {
-                let resync = {
-                    let mut state = self.core.state.write().await;
-                    let insert_at = (pos + 1).min(state.queue.len());
-                    let n = songs.len();
-                    for (i, song) in songs.into_iter().enumerate() {
-                        state.queue.insert(insert_at + i, song);
-                    }
-                    // Keep the now-playing pointer on the same song; the gapless
-                    // preload is stale only when we insert into the next slot.
-                    let playing = state.queue_position;
-                    if let Some(cur) = playing.filter(|&cur| insert_at <= cur) {
-                        state.queue_position = Some(cur + n);
-                    }
-                    playing.is_some_and(|cur| insert_at == cur + 1)
-                };
+                let resync = self.core.state.write().await.insert_after(pos, songs);
                 self.core.broadcast_queue_changed().await;
                 if resync {
                     self.core.resync_gapless_preload().await;
@@ -197,6 +174,21 @@ impl InProcessClient {
             }
         }
         Ok(DaemonResponse::Ok)
+    }
+
+    async fn shuffle_queue(&self) -> DaemonResponse {
+        self.core.shuffle_queue().await;
+        DaemonResponse::Ok
+    }
+
+    async fn move_queue_item(&self, from: usize, to: usize) -> DaemonResponse {
+        self.core.move_queue_item(from, to).await;
+        DaemonResponse::Ok
+    }
+
+    fn ignore_subscribe() -> DaemonResponse {
+        warn!("Subscribe sent as request; use DaemonClient::subscribe instead");
+        DaemonResponse::Ok
     }
 
     async fn refresh_artists(&self) -> DaemonResponse {
@@ -349,11 +341,6 @@ impl InProcessClient {
         self.core.request_shutdown();
         Ok(DaemonResponse::Ok)
     }
-}
-
-/// The reply to a request that cannot fail and has no result.
-const fn ack((): ()) -> DaemonResponse {
-    DaemonResponse::Ok
 }
 
 const fn refreshed(stored: bool) -> DaemonResponse {

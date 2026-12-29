@@ -1,9 +1,7 @@
 //! Queue mutation invariants.
 
-mod common;
-
-use common::{song, songs, TestDaemon};
 use serial_test::serial;
+use testkit::{song, songs, TestDaemon};
 
 #[tokio::test]
 #[serial]

@@ -1,10 +1,10 @@
 //! Exhaustive input_settings.rs: every field, every direction, both cava states.
 
-mod common;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
 use ferrosonic::app::App;
 use ferrosonic::cava_view::{CavaColors, CavaOption, CavaView, Orientation};
+use ferrosonic::config::Switch;
 use ferrosonic::config::{Config, RepeatMode};
 use serial_test::serial;
 
@@ -22,13 +22,13 @@ struct AppFixture {
 }
 
 async fn build_app() -> Result<AppFixture, Box<dyn std::error::Error>> {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     // Keeps the developer's own cava config out of the test.
     std::env::set_var("XDG_CONFIG_HOME", tempdir.path());
     let mut config = Config::new();
-    config.daemon = false;
-    let mut app = App::new(config);
+    config.daemon = Switch::Off;
+    let mut app = App::new(&config);
     app.handle_key(key(KeyCode::F(6))).await?;
     {
         let mut cs = app.client_state.write().await;
@@ -100,10 +100,17 @@ async fn enter_toggles_cover_art_on_field_seven() -> R {
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.selected = SettingsField::CoverArt.into();
-        cs.settings_state.cover_art = false;
+        cs.settings_state.cover_art = Switch::Off;
     }
     fx.app.handle_key(key(KeyCode::Enter)).await?;
-    assert!(fx.app.client_state.read().await.settings_state.cover_art);
+    assert!(fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .cover_art
+        .is_on());
     Ok(())
 }
 
@@ -270,17 +277,17 @@ async fn auto_continue_field_ten_toggles() -> R {
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.selected = SettingsField::AutoContinue.into();
-        cs.settings_state.auto_continue = false;
+        cs.settings_state.auto_continue = Switch::Off;
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(
-        fx.app
-            .client_state
-            .read()
-            .await
-            .settings_state
-            .auto_continue
-    );
+    assert!(fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .auto_continue
+        .is_on());
     Ok(())
 }
 
@@ -291,17 +298,17 @@ async fn daemon_enabled_field_fifteen_toggles() -> R {
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.selected = SettingsField::Daemon.into();
-        cs.settings_state.daemon_enabled = false;
+        cs.settings_state.daemon_enabled = Switch::Off;
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(
-        fx.app
-            .client_state
-            .read()
-            .await
-            .settings_state
-            .daemon_enabled
-    );
+    assert!(fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .daemon_enabled
+        .is_on());
     Ok(())
 }
 
@@ -312,12 +319,26 @@ async fn queue_filter_field_fourteen_toggles() -> R {
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.selected = SettingsField::QueueFilter.into();
-        assert!(cs.settings_state.queue_filter);
+        assert!(cs.settings_state.queue_filter.is_on());
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(!fx.app.client_state.read().await.settings_state.queue_filter);
+    assert!(!fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .queue_filter
+        .is_on());
     fx.app.handle_key(key(KeyCode::Left)).await?;
-    assert!(fx.app.client_state.read().await.settings_state.queue_filter);
+    assert!(fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .queue_filter
+        .is_on());
     Ok(())
 }
 
@@ -328,17 +349,17 @@ async fn notifications_field_sixteen_toggles() -> R {
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.selected = SettingsField::Notifications.into();
-        cs.settings_state.notifications = true;
+        cs.settings_state.notifications = Switch::On;
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(
-        !fx.app
-            .client_state
-            .read()
-            .await
-            .settings_state
-            .notifications
-    );
+    assert!(!fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .notifications
+        .is_on());
     Ok(())
 }
 
@@ -349,10 +370,17 @@ async fn scrobble_field_eleven_toggles() -> R {
     {
         let mut cs = fx.app.client_state.write().await;
         cs.settings_state.selected = SettingsField::Scrobble.into();
-        cs.settings_state.scrobble = false;
+        cs.settings_state.scrobble = Switch::Off;
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(fx.app.client_state.read().await.settings_state.scrobble);
+    assert!(fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .scrobble
+        .is_on());
     Ok(())
 }
 
@@ -364,10 +392,17 @@ async fn cava_field_one_toggles_when_cava_available() -> R {
         let mut cs = fx.app.client_state.write().await;
         cs.cava_available = true;
         cs.settings_state.selected = SettingsField::Cava.into();
-        cs.settings_state.cava_enabled = false;
+        cs.settings_state.cava_enabled = Switch::Off;
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(fx.app.client_state.read().await.settings_state.cava_enabled);
+    assert!(fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .cava_enabled
+        .is_on());
     Ok(())
 }
 
@@ -379,10 +414,17 @@ async fn cava_field_one_is_noop_when_cava_unavailable() -> R {
         let mut cs = fx.app.client_state.write().await;
         cs.cava_available = false;
         cs.settings_state.selected = SettingsField::Cava.into();
-        cs.settings_state.cava_enabled = false;
+        cs.settings_state.cava_enabled = Switch::Off;
     }
     fx.app.handle_key(key(KeyCode::Right)).await?;
-    assert!(!fx.app.client_state.read().await.settings_state.cava_enabled);
+    assert!(!fx
+        .app
+        .client_state
+        .read()
+        .await
+        .settings_state
+        .cava_enabled
+        .is_on());
     Ok(())
 }
 

@@ -2,16 +2,14 @@
 //! re-clocks during that silence, then playback unpauses, so a sample-rate
 //! change lands in the pre-roll gap and never in the first frames of music.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{songs, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::secret::Secret;
 use ferrosonic::subsonic::client::SubsonicClient;
 use serde_json::{json, Value};
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 use tokio::time::timeout;
 
 const OP: Duration = Duration::from_secs(5);

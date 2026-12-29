@@ -1,10 +1,8 @@
 //! `apply_event` dispatch coverage for each DaemonEvent variant.
 
-mod common;
-
+use ferrosonic::config::Switch;
 use std::sync::Arc;
 
-use common::{song, RecordingClient};
 use ferrosonic::app::apply_event;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state};
 use ferrosonic::config::{Config, RepeatMode};
@@ -13,6 +11,7 @@ use ferrosonic::ipc::DaemonEvent;
 use ferrosonic::subsonic::models::{Album, Artist, Playlist};
 use ferrosonic::ui::cover_art::CoverArtState;
 use serial_test::serial;
+use testkit::{song, RecordingClient};
 
 struct Harness {
     daemon: ferrosonic::app::state::SharedDaemonState,
@@ -23,7 +22,7 @@ struct Harness {
 }
 
 fn build_harness() -> Harness {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let config = Config::new();
     let daemon = new_shared_daemon_state(config.clone());
@@ -320,7 +319,7 @@ async fn config_changed_event_overwrites_daemon_config() {
     let h = build_harness();
     let mut cfg = Config::new();
     cfg.theme = "dracula".into();
-    cfg.cava = true;
+    cfg.cava = Switch::On;
     apply_event(
         &h.daemon,
         &h.client_state,
@@ -331,7 +330,7 @@ async fn config_changed_event_overwrites_daemon_config() {
     .await;
     let ds = h.daemon.read().await;
     assert_eq!(ds.config.theme, "dracula");
-    assert!(ds.config.cava);
+    assert!(ds.config.cava.is_on());
 }
 
 #[tokio::test]

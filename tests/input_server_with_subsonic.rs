@@ -1,11 +1,9 @@
 //! input_server.rs: Enter on Test + Save fields with real daemon dispatch.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

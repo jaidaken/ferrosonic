@@ -96,18 +96,12 @@ impl App {
     /// A handle on the same client and state, without the visualizer or the daemon core.
     fn twin(&self) -> Self {
         Self {
-            core: None,
-            client: self.client.clone(),
-            daemon_state: self.daemon_state.clone(),
-            client_state: self.client_state.clone(),
-            cava_process: None,
-            cava_pty_master: None,
-            cava_parser: None,
-            cava_config: None,
-            cava_started: None,
-            cava_refused: None,
-            key_wait: None,
             cover_art: self.cover_art.clone(),
+            ..Self::over(
+                self.client.clone(),
+                self.daemon_state.clone(),
+                self.client_state.clone(),
+            )
         }
     }
 }

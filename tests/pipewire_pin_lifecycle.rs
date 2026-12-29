@@ -2,15 +2,13 @@
 //! Playing (pause/stop) so the audio device can re-rate to other apps,
 //! and re-applied when a track plays.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{songs, RecordingPwRunner, TestDaemon};
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::daemon::state::PlaybackState;
 use serde_json::json;
 use serial_test::serial;
+use testkit::{songs, RecordingPwRunner, TestDaemon};
 use tokio::time::timeout;
 
 const OP: Duration = Duration::from_secs(5);

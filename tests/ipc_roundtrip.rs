@@ -1,13 +1,11 @@
 //! End-to-end IPC: socket server + socket client round-trip.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::protocol::{DaemonRequest, DaemonResponse};
 use ferrosonic::ipc::server::serve;
 use ferrosonic::ipc::SocketClient;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[tokio::test]
 #[serial]
@@ -52,7 +50,7 @@ async fn shuffle_queue_request_routes_through_socket() {
 
     {
         let mut s = td.state.write().await;
-        s.queue = common::songs("t", 5);
+        s.queue = testkit::songs("t", 5);
         s.queue_position = Some(0);
     }
 

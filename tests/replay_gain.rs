@@ -1,12 +1,10 @@
 //! ReplayGain: settings rows -> `DaemonRequest::SetReplayGain` -> daemon ->
 //! mpv properties, and the daemon config mirrored back into the TUI.
 
-mod common;
-
+use ferrosonic::config::Switch;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{render::empty_cover_art_state, RecordingClient, TestDaemon};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::event_pump::run_event_pump;
 use ferrosonic::app::settings_rows::SettingsField;
@@ -18,6 +16,7 @@ use ferrosonic::ipc::protocol::DaemonRequest;
 use ferrosonic::ipc::{DaemonEvent, InProcessClient};
 use serde_json::{json, Value};
 use serial_test::serial;
+use testkit::{render::empty_cover_art_state, RecordingClient, TestDaemon};
 use tokio::sync::broadcast;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -36,7 +35,7 @@ async fn app_on(
     row: SettingsField,
 ) -> Result<App, ferrosonic::error::Error> {
     let mut config = Config::new();
-    config.daemon = false;
+    config.daemon = Switch::Off;
     let mut app = App::with_remote_client(client, config);
     app.handle_key(key(KeyCode::F(6))).await?;
     app.client_state.write().await.settings_state.selected = row.into();
@@ -51,7 +50,7 @@ fn has_set_property(cmds: &[Vec<Value>], prop: &str, value: &Value) -> bool {
 #[tokio::test]
 #[serial]
 async fn mode_row_cycles_and_sends_the_request() -> TestResult {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let client = RecordingClient::new();
     let mut app = app_on(client.clone(), MODE_ROW).await?;
@@ -83,7 +82,7 @@ async fn mode_row_cycles_and_sends_the_request() -> TestResult {
 #[tokio::test]
 #[serial]
 async fn preamp_row_steps_by_one_db_and_stops_at_the_range_ends() -> TestResult {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let client = RecordingClient::new();
     let mut app = app_on(client.clone(), PREAMP_ROW).await?;

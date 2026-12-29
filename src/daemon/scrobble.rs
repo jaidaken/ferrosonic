@@ -49,10 +49,8 @@ fn classic_reached(position: f64, duration: f64) -> bool {
 const CAPABILITY_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
 const CAPABILITY_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(300);
 
-// f64->u64 `as` saturates (Rust >=1.45); position is non-negative and bounded.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn position_ms(position: f64) -> u64 {
-    (position.max(0.0) * 1000.0) as u64
+    crate::num::whole(position * 1000.0)
 }
 
 impl DaemonCore {
@@ -146,7 +144,7 @@ impl DaemonCore {
         {
             let mut t = self.scrobble_state.lock().await;
 
-            if !enabled {
+            if !enabled.is_on() {
                 *t = ScrobbleState::default();
             } else if t.song_id != id {
                 // Finalize the track we were on before switching to the new one.

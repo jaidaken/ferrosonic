@@ -378,8 +378,6 @@ impl DaemonCore {
     ///
     /// # Errors
     /// Returns an `Error` if the server request fails.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn toggle_star_song(self: &Arc<Self>, song_id: &str) -> Result<bool, Error> {
         let Some((client, (gen_at_start, _))) = self.client_and_generation().await else {
             return Err(Error::Subsonic(crate::error::SubsonicError::Api {
@@ -390,11 +388,10 @@ impl DaemonCore {
 
         // R1: read currently_starred under the same write lock that will commit the toggle so a concurrent toggle cannot flip the bit between read and the cache mutation below.
         let (currently_starred, new_starred) = {
-            let mut state = self.state.write().await;
-            let was = song_is_starred(&state, song_id);
-            let now = !was;
-            apply_star_to_cached(&mut state, song_id, now);
-            (was, now)
+            let state = &mut *self.state.write().await;
+            let was = song_is_starred(state, song_id);
+            apply_star_to_cached(state, song_id, !was);
+            (was, !was)
         };
 
         let rpc_result = if currently_starred {
@@ -495,14 +492,9 @@ impl DaemonCore {
                     let mut state = self.state.write().await;
                     let current = self.cache_generation() == gen;
                     if current {
-                        let lib = &mut state.library;
-                        crate::daemon::library::cache_insert(
-                            &mut lib.albums_cache,
-                            &mut lib.albums_cache_order,
-                            artist_id.to_string(),
-                            albums.clone(),
-                            crate::daemon::library::ALBUMS_CACHE_CAP,
-                        );
+                        state
+                            .library
+                            .cache_albums(artist_id.to_string(), albums.clone());
                     }
                     drop(state);
                     current

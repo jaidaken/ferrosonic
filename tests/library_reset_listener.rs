@@ -1,17 +1,15 @@
 //! In-process TUI listener for library resets: reloads what the user has open,
 //! and stops with the daemon.
 
-mod common;
-
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::TestDaemon;
 use ferrosonic::app::event_pump::spawn_library_reset_listener;
 use ferrosonic::app::App;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::InProcessClient;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

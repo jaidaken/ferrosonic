@@ -28,28 +28,10 @@ mod linux {
     use tempfile::NamedTempFile;
     use tokio::sync::{Mutex, OnceCell};
     use tracing::debug;
-    use zbus::{proxy, Connection, Variant};
+    use zbus::{Connection, Proxy, Variant};
 
-    #[proxy(
-        interface = "org.freedesktop.Notifications",
-        default_service = "org.freedesktop.Notifications",
-        default_path = "/org/freedesktop/Notifications"
-    )]
-    trait Notifications {
-        // org.freedesktop.Notifications.Notify signature is fixed by the D-Bus spec.
-        #[allow(clippy::too_many_arguments)]
-        fn notify(
-            &self,
-            app_name: &str,
-            replaces_id: u32,
-            app_icon: &str,
-            summary: &str,
-            body: &str,
-            actions: &[&str],
-            hints: HashMap<&str, &Variant<'_>>,
-            expire_timeout: i32,
-        ) -> zbus::Result<u32>;
-    }
+    const SERVICE: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
 
     /// Sends track-change notifications over the session bus. The connection is
     /// established lazily and cached; a missing session bus (headless / TTY)
@@ -95,9 +77,9 @@ mod linux {
             }
         }
 
-        async fn proxy(&self) -> Option<NotificationsProxy<'_>> {
+        async fn proxy(&self) -> Option<Proxy<'_>> {
             // Test/headless guard: never touch the real session bus when set. The
-            // test harness sets it (tests/common) so the suite cannot spam the desktop.
+            // test harness sets it (testkit) so the suite cannot spam the desktop.
             if std::env::var_os("FERROSONIC_NO_DESKTOP_NOTIFY").is_some() {
                 return None;
             }
@@ -106,12 +88,9 @@ mod linux {
                 .get_or_init(|| async { Connection::session().await.ok() })
                 .await
                 .as_ref()?;
-            NotificationsProxy::new(conn).await.ok()
+            Proxy::new(conn, SERVICE, PATH, SERVICE).await.ok()
         }
 
-        // cover_file lock intentionally spans the spawn_blocking write so concurrent
-        // cover writes to the shared tempfile path serialize; do not tighten.
-        #[allow(clippy::significant_drop_tightening)]
         async fn cover_uri(&self, bytes: &[u8]) -> Option<String> {
             let mut guard = self.cover_file.lock().await;
             if guard.is_none() {
@@ -130,6 +109,7 @@ mod linux {
                 .await
                 .ok()?
                 .ok()?;
+            drop(guard);
             Some(format!("file://{}", path.display()))
         }
 
@@ -149,10 +129,19 @@ mod linux {
                 hints.insert("image-path", v);
             }
             let replaces = self.last_notif_id.load(Ordering::Relaxed);
-            match proxy
-                .notify("Ferrosonic", replaces, "", title, body, &[], hints, 5000)
-                .await
-            {
+            // Argument order of the D-Bus spec: app, replaced ID, icon, title, body, actions, hints, timeout.
+            let actions: &[&str] = &[];
+            let args = (
+                "Ferrosonic",
+                replaces,
+                "",
+                title,
+                body,
+                actions,
+                hints,
+                5000,
+            );
+            match proxy.call("Notify", &args).await {
                 Ok(id) => self.last_notif_id.store(id, Ordering::Relaxed),
                 Err(e) => debug!("desktop notify failed: {e}"),
             }

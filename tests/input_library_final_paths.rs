@@ -1,13 +1,11 @@
 //! input_library.rs final paths: search task body, up/down auto-load, t-on-album-songs.
 
-mod common;
-
-use common::TestDaemon;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::App;
 use ferrosonic::subsonic::models::{Album, Artist, Child, SearchResult3};
 use serial_test::serial;
 use std::time::Duration;
+use testkit::TestDaemon;
 
 fn key(code: KeyCode) -> KeyEvent {
     let mut k = KeyEvent::new(code, KeyModifiers::NONE);

@@ -1,10 +1,9 @@
 //! Daemon core error-path coverage: inject Subsonic + mpv failures.
 
-mod common;
-
-use common::{song, TestDaemon};
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::core::PlayMode;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]
@@ -223,7 +222,7 @@ async fn auto_continue_with_subsonic_error_stops_cleanly() {
         let mut s = td.state.write().await;
         s.queue.push(song("last", "Last"));
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.now_playing.state = PlaybackState::Playing;
     }
     td.core.next_track().await.unwrap();

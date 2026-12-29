@@ -1,11 +1,8 @@
 //! A server save never blocks playback, and leaves nothing behind when it fails.
 
-mod common;
-
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use common::TestDaemon;
 use ferrosonic::io_util::atomic_write_bytes;
 use ferrosonic::ipc::frame::{read_frame, write_frame, Frame};
 use ferrosonic::ipc::protocol::DaemonRequest;
@@ -13,6 +10,7 @@ use ferrosonic::ipc::server::serve;
 use ferrosonic::secret::Secret;
 use ferrosonic::secret_store::{install_test_store, KeyStore, KeyStoreResult};
 use serial_test::serial;
+use testkit::TestDaemon;
 use tokio::net::UnixStream;
 
 type R = Result<(), Box<dyn std::error::Error>>;

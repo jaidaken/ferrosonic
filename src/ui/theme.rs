@@ -248,20 +248,17 @@ pub fn load_themes() -> Vec<ThemeData> {
 }
 
 /// `tokyo-night` → `Tokyo Night`, `rose_pine` → `Rose Pine`.
-// The Some arm depends on iterator state from chars.next(); match keeps the borrow flow clear.
-#[allow(clippy::option_if_let_else)]
 fn titlecase_filename(s: &str) -> String {
     s.split(['-', '_'])
         .filter(|w| !w.is_empty())
         .map(|word| {
             let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => {
-                    let upper: String = first.to_uppercase().collect();
-                    upper + chars.as_str()
-                }
-                None => String::new(),
-            }
+            let upper: String = chars
+                .by_ref()
+                .take(1)
+                .flat_map(char::to_uppercase)
+                .collect();
+            upper + chars.as_str()
         })
         .collect::<Vec<_>>()
         .join(" ")

@@ -26,7 +26,7 @@ pub trait CommandRunner: Send + Sync {
 /// Production [`CommandRunner`] shelling out to `pw-metadata`.
 pub struct PwMetadataCommand;
 
-/// The test harness sets `FERROSONIC_NO_PIPEWIRE` (tests/common), so the suite
+/// The test harness sets `FERROSONIC_NO_PIPEWIRE` (testkit), so the suite
 /// can never change the sample rate of the machine it runs on.
 fn check_pipewire_allowed() -> Result<(), AudioError> {
     if std::env::var_os("FERROSONIC_NO_PIPEWIRE").is_some() {

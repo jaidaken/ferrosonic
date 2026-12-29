@@ -3,11 +3,8 @@
 //! preloads after queue edits, a resync that removed the playing entry, a
 //! double auto-advance, and quality fields that outlived a gapless change.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use ferrosonic::daemon::core::PlayMode;
 use ferrosonic::daemon::state::PlaybackState;
@@ -16,6 +13,7 @@ use ferrosonic::subsonic::client::SubsonicClient;
 use ferrosonic::subsonic::models::Child;
 use serde_json::{json, Value};
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 fn named(cmds: &[Vec<Value>], name: &str) -> Vec<Vec<Value>> {
     cmds.iter()

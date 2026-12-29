@@ -688,6 +688,17 @@ impl MpvController {
         Ok(())
     }
 
+    /// What mpv decodes now: sample rate, then the details. A value it does not know is `None`.
+    pub(crate) async fn audio_params(
+        &mut self,
+    ) -> (Option<u32>, crate::daemon::state::AudioDetails) {
+        let rate = self.get_sample_rate().await.ok().flatten();
+        let depth = self.get_bit_depth().await.ok().flatten();
+        let format = self.get_audio_format().await.ok().flatten();
+        let channels = self.get_channels().await.ok().flatten();
+        (rate, (depth, format, channels))
+    }
+
     /// Decoded sample rate in Hz of the playing track.
     ///
     /// # Errors
@@ -763,7 +774,7 @@ impl MpvController {
         Ok(data
             .and_then(|v| v.as_f64())
             .filter(|b| *b > 0.0)
-            .map(f64_to_u64))
+            .map(crate::num::whole))
     }
 
     /// Current network read speed into the demuxer cache in bytes per second
@@ -778,7 +789,7 @@ impl MpvController {
         Ok(data
             .and_then(|v| v.as_f64())
             .filter(|b| *b >= 0.0)
-            .map(f64_to_u64))
+            .map(crate::num::whole))
     }
 
     /// Channel layout label, e.g. `"Stereo"` or `"5ch"`.
@@ -903,13 +914,6 @@ fn classify_event(ev: &MpvEvent) -> MpvEventKind {
         "file-loaded" => MpvEventKind::FileLoaded,
         other => MpvEventKind::Other(other.to_string()),
     }
-}
-
-/// Truncating, saturating `f64` -> `u64` for non-negative rates.
-// f64->u64 `as` saturates (Rust >=1.45); callers filter negatives first.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-const fn f64_to_u64(v: f64) -> u64 {
-    v as u64
 }
 
 #[cfg(test)]

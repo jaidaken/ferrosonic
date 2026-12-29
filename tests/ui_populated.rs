@@ -1,14 +1,13 @@
 //! UI render tests with populated state: artists, queue items, cava data.
 
-mod common;
-
-use common::{render, song};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::{CavaColor, CavaRow, CavaSpan, Page};
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::state::PlaybackState;
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::models::{Album, Artist};
+use testkit::{render, song};
 
 fn build_state() -> (DaemonState, ClientState) {
     let config = Config::new();
@@ -134,8 +133,8 @@ fn an_open_visualizer_section_shows_each_value_with_its_source() {
 #[test]
 fn cava_band_renders_when_enabled_with_data() {
     let (mut daemon, mut client) = build_state();
-    daemon.config.cava = true;
-    client.settings_state.cava_enabled = true;
+    daemon.config.cava = Switch::On;
+    client.settings_state.cava_enabled = Switch::On;
     client.settings_state.cava_size = 40;
     client.cava_screen = vec![
         CavaRow {

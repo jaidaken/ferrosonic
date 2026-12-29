@@ -2,6 +2,9 @@
 
 /// Well-known config and data directory paths.
 pub mod paths;
+mod switch;
+
+pub use switch::Switch;
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -89,8 +92,6 @@ pub type KeysConfig = std::collections::BTreeMap<String, KeyValue>;
 
 /// User configuration, persisted as TOML at the path from [`paths::config_file`].
 #[derive(Clone, Serialize, Deserialize, Debug)]
-// Each bool is an independent persisted TOML setting key; an enum would not serialize as separate keys.
-#[allow(clippy::struct_excessive_bools)]
 pub struct Config {
     /// Subsonic server base URL, scheme included.
     #[serde(rename = "BaseURL", default)]
@@ -139,7 +140,7 @@ pub struct Config {
 
     /// Whether the cava visualizer is enabled.
     #[serde(rename = "Cava", default)]
-    pub cava: bool,
+    pub cava: Switch,
 
     /// Cava visualizer height in rows.
     #[serde(rename = "CavaSize", default = "Config::default_cava_size")]
@@ -155,11 +156,11 @@ pub struct Config {
 
     /// `false` forces standalone mode on next launch.
     #[serde(rename = "Daemon", default = "Config::default_daemon")]
-    pub daemon: bool,
+    pub daemon: Switch,
 
     /// Auto-continue with random songs when the queue ends.
     #[serde(rename = "AutoContinue", default)]
-    pub auto_continue: bool,
+    pub auto_continue: Switch,
 
     /// Queue repeat mode.
     #[serde(rename = "RepeatMode", default)]
@@ -167,7 +168,7 @@ pub struct Config {
 
     /// Whether cover art rendering is enabled.
     #[serde(rename = "CoverArt", default)]
-    pub cover_art: bool,
+    pub cover_art: Switch,
 
     /// Total height of the now-playing section in rows when cover art
     /// is visible. Range 8..=24, step 2. The art height is this minus
@@ -177,11 +178,11 @@ pub struct Config {
 
     /// Report plays to the server (scrobble / playbackReport). On by default.
     #[serde(rename = "Scrobble", default = "Config::default_scrobble")]
-    pub scrobble: bool,
+    pub scrobble: Switch,
 
     /// Show a desktop notification on track change (Linux D-Bus). On by default.
     #[serde(rename = "Notifications", default = "Config::default_notifications")]
-    pub notifications: bool,
+    pub notifications: Switch,
 
     /// Milliseconds to hold the track paused after re-clocking the audio
     /// device so the `PipeWire` rate switch lands in silence, not in the
@@ -222,7 +223,7 @@ pub struct Config {
         rename = "QueueFilterEnabled",
         default = "Config::default_queue_filter_enabled"
     )]
-    pub queue_filter_enabled: bool,
+    pub queue_filter_enabled: Switch,
 
     /// Exclusion rules, one per entry (`rating <= 1`, `genre = Podcast`, ...;
     /// see [`crate::queue_filter::Rule`]). A song matching any rule is kept
@@ -237,7 +238,6 @@ pub struct Config {
 
 // Serialization mirror of Config; same independent TOML setting keys.
 #[derive(Serialize)]
-#[allow(clippy::struct_excessive_bools)]
 struct ConfigOnDisk<'a> {
     #[serde(rename = "BaseURL")]
     base_url: &'a str,
@@ -254,7 +254,7 @@ struct ConfigOnDisk<'a> {
     #[serde(rename = "Theme")]
     theme: &'a str,
     #[serde(rename = "Cava")]
-    cava: bool,
+    cava: Switch,
     #[serde(rename = "CavaSize")]
     cava_size: u8,
     #[serde(flatten)]
@@ -262,19 +262,19 @@ struct ConfigOnDisk<'a> {
     #[serde(rename = "ConfigVersion")]
     config_version: u32,
     #[serde(rename = "Daemon")]
-    daemon: bool,
+    daemon: Switch,
     #[serde(rename = "AutoContinue")]
-    auto_continue: bool,
+    auto_continue: Switch,
     #[serde(rename = "RepeatMode")]
     repeat_mode: RepeatMode,
     #[serde(rename = "CoverArt")]
-    cover_art: bool,
+    cover_art: Switch,
     #[serde(rename = "CoverArtSize")]
     cover_art_size: u8,
     #[serde(rename = "Scrobble")]
-    scrobble: bool,
+    scrobble: Switch,
     #[serde(rename = "Notifications")]
-    notifications: bool,
+    notifications: Switch,
     #[serde(rename = "RateSwitchDelayMs")]
     rate_switch_delay_ms: u32,
     #[serde(rename = "Volume")]
@@ -291,7 +291,7 @@ struct ConfigOnDisk<'a> {
     )]
     music_folder_chosen: bool,
     #[serde(rename = "QueueFilterEnabled")]
-    queue_filter_enabled: bool,
+    queue_filter_enabled: Switch,
     #[serde(rename = "QueueFilter", skip_serializing_if = "<[String]>::is_empty")]
     queue_filter: &'a [String],
     // Last: TOML needs tables after every plain value.
@@ -578,14 +578,14 @@ impl Default for Config {
             env_shadowed_password: None,
             password_file: None,
             theme: String::new(),
-            cava: false,
+            cava: Switch::Off,
             cava_size: Self::default_cava_size(),
             cava_overrides: crate::cava_view::CavaView::default(),
             config_version: CONFIG_VERSION,
             daemon: Self::default_daemon(),
-            auto_continue: false,
+            auto_continue: Switch::Off,
             repeat_mode: RepeatMode::Off,
-            cover_art: false,
+            cover_art: Switch::Off,
             cover_art_size: Self::default_cover_art_size(),
             scrobble: Self::default_scrobble(),
             notifications: Self::default_notifications(),
@@ -605,14 +605,14 @@ impl Default for Config {
 }
 
 impl Config {
-    const fn default_queue_filter_enabled() -> bool {
-        true
+    const fn default_queue_filter_enabled() -> Switch {
+        Switch::On
     }
 
     /// The parsed `QueueFilter` rules, or none while `QueueFilterEnabled` is off.
     #[must_use]
     pub fn queue_rules(&self) -> Vec<crate::queue_filter::Rule> {
-        if self.queue_filter_enabled {
+        if self.queue_filter_enabled.is_on() {
             crate::queue_filter::parse_rules(&self.queue_filter)
         } else {
             Vec::new()
@@ -644,20 +644,20 @@ impl Config {
         self.config_version = CONFIG_VERSION;
     }
 
-    const fn default_daemon() -> bool {
-        true
+    const fn default_daemon() -> Switch {
+        Switch::On
     }
 
     const fn default_cover_art_size() -> u8 {
         16
     }
 
-    const fn default_scrobble() -> bool {
-        true
+    const fn default_scrobble() -> Switch {
+        Switch::On
     }
 
-    const fn default_notifications() -> bool {
-        true
+    const fn default_notifications() -> Switch {
+        Switch::On
     }
 
     const fn default_rate_switch_delay_ms() -> u32 {
@@ -976,14 +976,9 @@ fn expand_env_tilde(arg: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'$' && i + 1 < bytes.len() {
-            // Parser byte-range arithmetic; explicit Some/None arms clearer than map_or_else.
-            #[allow(clippy::option_if_let_else)]
             let (name, next) = if bytes[i + 1] == b'{' {
                 let end = expanded[i + 2..].find('}').map(|p| i + 2 + p);
-                match end {
-                    Some(e) => (&expanded[i + 2..e], e + 1),
-                    None => (&expanded[(i + 1)..=i], i + 1),
-                }
+                end.map_or(("", i + 1), |e| (&expanded[i + 2..e], e + 1))
             } else {
                 let mut e = i + 1;
                 while e < bytes.len() && (bytes[e].is_ascii_alphanumeric() || bytes[e] == b'_') {
@@ -1320,10 +1315,10 @@ Password = "testpass"
         let c = Config::default();
         assert_eq!(c.cava_size, 40);
         assert_eq!(c.cover_art_size, 16);
-        assert!(c.daemon, "daemon defaults on");
-        assert!(!c.cava);
-        assert!(!c.cover_art);
-        assert!(!c.auto_continue);
+        assert!(c.daemon.is_on(), "daemon defaults on");
+        assert!(!c.cava.is_on());
+        assert!(!c.cover_art.is_on());
+        assert!(!c.auto_continue.is_on());
         assert_eq!(c.repeat_mode, RepeatMode::Off);
     }
 
@@ -1373,7 +1368,7 @@ Password = "testpass"
         assert_eq!(c.base_url, "https://x");
         assert_eq!(c.cava_size, 40, "CavaSize falls back");
         assert_eq!(c.cover_art_size, 16, "CoverArtSize falls back");
-        assert!(c.daemon, "Daemon defaults true");
+        assert!(c.daemon.is_on(), "Daemon defaults true");
     }
 
     #[test]

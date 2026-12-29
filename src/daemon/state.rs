@@ -155,6 +155,42 @@ impl NowPlaying {
     }
 }
 
+impl DaemonState {
+    /// Add `songs` at the end of the queue. Returns whether they are next up,
+    /// so a preload of the old next track is stale.
+    pub(crate) fn append(&mut self, songs: Vec<Child>) -> bool {
+        let old_len = self.queue.len();
+        self.queue.extend(songs);
+        self.queue_position.is_some_and(|cur| cur + 1 == old_len)
+    }
+
+    /// Insert `songs` behind row `pos`, and keep the playing song playing.
+    /// Returns whether they are next up, as `append` does.
+    pub(crate) fn insert_after(&mut self, pos: usize, songs: Vec<Child>) -> bool {
+        let at = (pos + 1).min(self.queue.len());
+        let count = songs.len();
+        self.queue.splice(at..at, songs);
+        let playing = self.queue_position;
+        if let Some(cur) = playing.filter(|&cur| at <= cur) {
+            self.queue_position = Some(cur + count);
+        }
+        playing.is_some_and(|cur| at == cur + 1)
+    }
+}
+
+impl NowPlaying {
+    /// Store what mpv decodes: sample rate, bit depth, format and channels.
+    pub(crate) fn set_audio(&mut self, rate: u32, (depth, format, channels): AudioDetails) {
+        self.sample_rate = Some(rate);
+        self.bit_depth = depth;
+        self.format = format;
+        self.channels = channels;
+    }
+}
+
+/// Bit depth, sample format and channel layout, as far as mpv knows them.
+pub(crate) type AudioDetails = (Option<u32>, Option<String>, Option<String>);
+
 /// Format `seconds` as `MM:SS` under one hour, `HH:MM:SS` at one hour or above. Fractional seconds are truncated.
 ///
 /// ```
@@ -164,10 +200,8 @@ impl NowPlaying {
 /// assert_eq!(format_duration(3600.0), "01:00:00");
 /// ```
 #[must_use]
-// f64->u64 `as` saturates (Rust >=1.45); a duration in seconds is non-negative.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn format_duration(seconds: f64) -> String {
-    let total_secs = seconds as u64;
+    let total_secs = crate::num::whole(seconds);
     let hours = total_secs / 3600;
     let mins = (total_secs % 3600) / 60;
     let secs = total_secs % 60;

@@ -1,13 +1,11 @@
 //! ipc/server.rs: Response/Event/Unknown* frames from client paths.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::ipc::frame::{write_frame, Frame};
 use ferrosonic::ipc::protocol::{DaemonEvent, DaemonRequest};
 use ferrosonic::ipc::server::serve;
 use serial_test::serial;
 use std::time::Duration;
+use testkit::TestDaemon;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 

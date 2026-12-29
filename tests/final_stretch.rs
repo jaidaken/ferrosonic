@@ -1,12 +1,10 @@
 //! Final stretch coverage: panic hook, argv permutations, edge subsonic states.
 
-mod common;
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use common::TestDaemon;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 #[test]
 fn panic_hook_invokes_provided_closure() {

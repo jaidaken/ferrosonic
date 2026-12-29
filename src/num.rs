@@ -7,6 +7,20 @@
 //! or dimensions); a negative input would saturate to the maximum, so do
 //! not use these for values that can legitimately be negative.
 
+/// Whole part of `x`. Below zero and not-a-number give 0; too large gives `u64::MAX`.
+pub fn whole(x: f64) -> u64 {
+    std::time::Duration::try_from_secs_f64(x.max(0.0)).map_or(u64::MAX, |d| d.as_secs())
+}
+
+/// A sample rate in kHz, with one decimal only when it has one: `48kHz`, `44.1kHz`.
+pub fn khz(rate: u32) -> String {
+    if rate.is_multiple_of(1000) {
+        format!("{}kHz", rate / 1000)
+    } else {
+        format!("{:.1}kHz", f64::from(rate) / 1000.0)
+    }
+}
+
 /// Convert to `u16`, saturating at `u16::MAX` on overflow.
 pub fn u16_sat<T: TryInto<u16>>(x: T) -> u16 {
     x.try_into().unwrap_or(u16::MAX)

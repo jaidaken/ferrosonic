@@ -1,10 +1,9 @@
 //! daemon/core.rs: play_queue_position branches (Direct + Buffered modes).
 
-mod common;
-
-use common::{song, TestDaemon};
+use ferrosonic::config::Switch;
 use ferrosonic::daemon::core::PlayMode;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]
@@ -62,7 +61,7 @@ async fn next_track_at_end_with_auto_continue_no_subsonic_stops() {
         let mut s = td.state.write().await;
         s.queue = vec![song("a", "A")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.base_url.clear();
     }
     let _ = td.core.next_track().await;

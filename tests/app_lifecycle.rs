@@ -1,13 +1,12 @@
 //! App lifecycle: seed_cover_art, bootstrap_and_pump.
 
+use ferrosonic::config::Switch;
 use std::sync::Arc;
 
-mod common;
-
-use common::RecordingClient;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
 use serial_test::serial;
+use testkit::RecordingClient;
 
 struct AppFixture {
     app: App,
@@ -15,10 +14,10 @@ struct AppFixture {
 }
 
 async fn build_app_remote(client: Arc<dyn ferrosonic::ipc::client::DaemonClient>) -> AppFixture {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     let mut config = Config::new();
-    config.daemon = true;
+    config.daemon = Switch::On;
     let app = App::with_remote_client(client, config);
     AppFixture {
         app,
@@ -45,12 +44,12 @@ async fn seed_cover_art_with_cover_art_disabled_is_noop() {
     let fx = build_app_remote(rec.clone() as Arc<dyn ferrosonic::ipc::client::DaemonClient>).await;
     {
         let mut ds = fx.app.daemon_state.write().await;
-        ds.now_playing.song = Some(common::song("a", "Track"));
+        ds.now_playing.song = Some(testkit::song("a", "Track"));
         ds.now_playing.song.as_mut().unwrap().cover_art = Some("art-1".into());
     }
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.cover_art = false;
+        cs.settings_state.cover_art = Switch::Off;
     }
     fx.app.seed_cover_art().await;
     assert!(
@@ -66,13 +65,13 @@ async fn seed_cover_art_with_song_and_setting_on_requests_fetch() {
     let fx = build_app_remote(rec.clone() as Arc<dyn ferrosonic::ipc::client::DaemonClient>).await;
     {
         let mut ds = fx.app.daemon_state.write().await;
-        let mut song = common::song("a", "Track");
+        let mut song = testkit::song("a", "Track");
         song.cover_art = Some("art-1".into());
         ds.now_playing.song = Some(song);
     }
     {
         let mut cs = fx.app.client_state.write().await;
-        cs.settings_state.cover_art = true;
+        cs.settings_state.cover_art = Switch::On;
     }
     fx.app.seed_cover_art().await;
     let reqs = rec.requests().await;

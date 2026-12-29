@@ -1,11 +1,8 @@
 //! What `update_mpris_properties` announces to MPRIS clients, recorded without D-Bus:
 //! playback state first, then track metadata carrying the local cover file.
 
-mod common;
-
 use std::sync::{Arc, Mutex};
 
-use common::{song, TestDaemon};
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, SharedDaemonState};
 use ferrosonic::config::Config;
 use ferrosonic::daemon::state::PlaybackState;
@@ -16,6 +13,7 @@ use ferrosonic::mpris::server::{
 };
 use mpris_server::{PlaybackStatus, Property};
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 struct Recorder {
     player: MprisPlayer,
@@ -105,7 +103,7 @@ async fn empty_queue_pushes_stopped_state_and_no_metadata() {
     let recorder = Recorder::new(MprisPlayer::new(
         ds.clone(),
         new_shared_client_state(&Config::new()),
-        common::RecordingClient::new(),
+        testkit::RecordingClient::new(),
     ));
 
     update_mpris_properties(&recorder, &ds)

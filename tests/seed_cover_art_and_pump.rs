@@ -1,12 +1,11 @@
 //! app/mod.rs: seed_cover_art + apply_event cover-art fetch branches.
 
-mod common;
-
-use common::TestDaemon;
 use ferrosonic::app::App;
+use ferrosonic::config::Switch;
 use ferrosonic::ipc::DaemonEvent;
 use ferrosonic::subsonic::models::Child;
 use serial_test::serial;
+use testkit::TestDaemon;
 
 fn song_with_cover(id: &str, cover_id: &str) -> Child {
     Child {
@@ -61,7 +60,7 @@ async fn seed_cover_art_disabled_returns_early() {
     let (app, _td) = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = false;
+        cs.settings_state.cover_art = Switch::Off;
     }
     app.seed_cover_art().await;
 }
@@ -72,7 +71,7 @@ async fn seed_cover_art_no_current_song_returns_early() {
     let (app, _td) = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = true;
+        cs.settings_state.cover_art = Switch::On;
     }
     app.seed_cover_art().await;
 }
@@ -89,7 +88,7 @@ async fn seed_cover_art_with_song_and_bytes_loads_into_state() {
     }
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = true;
+        cs.settings_state.cover_art = Switch::On;
     }
     app.seed_cover_art().await;
 }
@@ -125,7 +124,7 @@ async fn apply_event_now_playing_with_cover_art_enabled_fetches_image() {
     td.fake_subsonic.expect_get_cover_art("art-np", png).await;
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = true;
+        cs.settings_state.cover_art = Switch::On;
     }
     let ev = DaemonEvent::NowPlayingChanged(Box::new(ferrosonic::daemon::state::NowPlaying {
         song: Some(song_with_cover("s1", "art-np")),
@@ -162,7 +161,7 @@ async fn apply_event_now_playing_clears_cover_when_no_cover_id() {
     let (app, td) = build_app().await;
     {
         let mut cs = app.client_state.write().await;
-        cs.settings_state.cover_art = true;
+        cs.settings_state.cover_art = Switch::On;
     }
     let ev = DaemonEvent::NowPlayingChanged(Box::new(ferrosonic::daemon::state::NowPlaying {
         song: Some(Child {
@@ -228,7 +227,7 @@ async fn apply_event_config_changed_enables_cover_art_fetches() {
         ds.now_playing.song = Some(song_with_cover("s1", "art-cfg"));
     }
     let mut cfg = ferrosonic::config::Config::new();
-    cfg.cover_art = true;
+    cfg.cover_art = Switch::On;
     cfg.base_url = td.fake_subsonic.url();
     cfg.username = "u".into();
     cfg.password = "p".into();
@@ -254,7 +253,7 @@ async fn apply_event_config_changed_enables_cover_art_fetches() {
 async fn apply_event_config_changed_disables_cover_art_clears_guard() {
     let (app, td) = build_app().await;
     let mut cfg = ferrosonic::config::Config::new();
-    cfg.cover_art = false;
+    cfg.cover_art = Switch::Off;
     let ev = DaemonEvent::ConfigChanged(Box::new(cfg));
     let client: std::sync::Arc<dyn ferrosonic::ipc::DaemonClient> =
         std::sync::Arc::new(ferrosonic::ipc::InProcessClient::new(td.core.clone()));

@@ -1,13 +1,11 @@
 //! Library page render with search_results populated across scopes.
 
-mod common;
-
-use common::{render, song};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::models::{Album, Artist, SearchResult3};
+use testkit::{render, song};
 
 fn build_state() -> (DaemonState, ClientState) {
     let config = Config::new();

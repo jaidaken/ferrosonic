@@ -93,8 +93,6 @@ impl DaemonCore {
     ///
     /// # Errors
     /// Returns an `Error` if mpv control or a server request fails.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn resume_playback(self: &Arc<Self>) -> Result<(), Error> {
         use crate::daemon::state::PlaybackState;
         let (playback_state, queue_pos, resume_at, known_rate, settle_ms) = {
@@ -129,14 +127,14 @@ impl DaemonCore {
             if let Some(rate) = known_rate {
                 let switched = {
                     let mut pw = self.pipewire.lock().await;
-                    if pw.get_current_rate() == Some(rate) {
-                        false
-                    } else {
+                    let switch = pw.get_current_rate() != Some(rate);
+                    if switch {
                         if let Err(e) = pw.set_rate(rate).await {
                             warn!("Failed to re-pin rate on resume: {}", e);
                         }
-                        true
                     }
+                    drop(pw);
+                    switch
                 };
                 if switched {
                     tokio::time::sleep(std::time::Duration::from_millis(u64::from(settle_ms)))
@@ -171,7 +169,7 @@ impl DaemonCore {
         if let Some(p) = next_pos {
             return self.play_queue_position(p, PlayMode::Direct).await;
         }
-        if auto_continue && self.extend_with_random_and_play().await? {
+        if auto_continue.is_on() && self.extend_with_random_and_play().await? {
             return Ok(());
         }
         self.finish_at_queue_end().await;
@@ -200,7 +198,7 @@ impl DaemonCore {
         if let Some(p) = next_pos {
             return self.play_queue_position(p, PlayMode::Direct).await;
         }
-        if auto_continue && self.extend_with_random_and_play().await? {
+        if auto_continue.is_on() && self.extend_with_random_and_play().await? {
             return Ok(());
         }
         self.finish_at_queue_end().await;
@@ -323,8 +321,6 @@ impl DaemonCore {
     }
 
     /// Repeat-aware: loads current for One, wraps for All, no-ops at the end for Off.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn preload_next_track(self: &Arc<Self>, current_pos: usize) {
         let gen = self.loadfile_gen.load(std::sync::atomic::Ordering::Acquire);
         let state = self.state.read().await;
@@ -344,6 +340,8 @@ impl DaemonCore {
             return;
         }
         self.append_preload(&mut mpv, next).await;
+        drop(mpv);
+        drop(state);
     }
 
     async fn append_preload(
@@ -375,8 +373,6 @@ impl DaemonCore {
     }
 
     /// Re-align mpv's preloaded next track with the current queue after a queue mutation, so a gapless advance plays the queue's next track and not a stale preload. No-op unless actively `Playing`; drops mpv's slot-1 preload and re-preloads the repeat-aware next.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn resync_gapless_preload(self: &Arc<Self>) {
         use crate::daemon::state::PlaybackState;
         if self.state.read().await.now_playing.state == PlaybackState::Playing {
@@ -418,17 +414,12 @@ impl DaemonCore {
     }
 
     /// End-of-queue stop: halt mpv, mark `Stopped`, emit, and release the `PipeWire` pin so the idle daemon stops holding the device at the last track's rate.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     async fn finish_at_queue_end(self: &Arc<Self>) {
         use crate::daemon::state::PlaybackState;
         info!("Reached end of queue");
+        let _ = self.mpv.lock().await.stop().await;
         {
-            let mut mpv = self.mpv.lock().await;
-            let _ = mpv.stop().await;
-        }
-        {
-            let mut state = self.state.write().await;
+            let state = &mut *self.state.write().await;
             state.now_playing.state = PlaybackState::Stopped;
             state.now_playing.position = 0.0;
         }
@@ -571,17 +562,13 @@ impl DaemonCore {
     ///
     /// # Errors
     /// Returns an `Error` if mpv control or a server request fails.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn seek(self: &Arc<Self>, pos: f64) -> Result<(), Error> {
-        let mut mpv = self.mpv.lock().await;
-        if let Err(e) = mpv.seek(pos).await {
+        let sought = self.mpv.lock().await.seek(pos).await;
+        if let Err(e) = sought {
             warn!("Seek failed: {}", e);
             return Ok(());
         }
-        drop(mpv);
-        let mut state = self.state.write().await;
-        state.now_playing.position = pos;
+        self.state.write().await.now_playing.position = pos;
         Ok(())
     }
 
@@ -589,11 +576,8 @@ impl DaemonCore {
     ///
     /// # Errors
     /// Returns an `Error` if mpv control or a server request fails.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn seek_relative(self: &Arc<Self>, offset: f64) -> Result<(), Error> {
-        let mut mpv = self.mpv.lock().await;
-        let _ = mpv.seek_relative(offset).await;
+        let _ = self.mpv.lock().await.seek_relative(offset).await;
         Ok(())
     }
 
@@ -604,9 +588,7 @@ impl DaemonCore {
     /// # Errors
     /// Returns an `Error` if persisting the config fails.
     pub async fn set_volume(self: &Arc<Self>, vol: i32) -> Result<(), Error> {
-        // i32 -> u8 after clamp(0, 100) always fits.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let vol = vol.clamp(0, 100) as u8;
+        let vol = crate::num::u8_sat(vol.clamp(0, 100));
         let _ = self.mpv.lock().await.set_volume(i32::from(vol)).await;
         // mpv already plays at this volume, so it stands even when the save fails.
         let saved = {

@@ -4,6 +4,7 @@ use crate::app::models::SongOption;
 use crate::app::settings_rows::{SettingsField, SettingsRow, SettingsSection};
 use crate::cava_user::CavaUserConfig;
 use crate::cava_view::{CavaColors, CavaOption, CavaPlan, CavaView};
+use crate::config::Switch;
 use crate::secret::Secret;
 use crate::subsonic::models::Child;
 use crate::ui::theme::{ThemeColors, ThemeData};
@@ -197,8 +198,6 @@ pub struct ServerState {
 
 /// UI state of the Settings page.
 #[derive(Debug, Clone)]
-// Independent settings toggles mirroring the config; orthogonal on/off flags.
-#[allow(clippy::struct_excessive_bools)]
 pub struct SettingsState {
     /// The focused settings row.
     pub selected: SettingsRow,
@@ -209,7 +208,7 @@ pub struct SettingsState {
     /// Index of the active theme in `themes`.
     pub theme_index: usize,
     /// Whether the cava visualizer is enabled.
-    pub cava_enabled: bool,
+    pub cava_enabled: crate::config::Switch,
     /// Cava visualizer height in rows.
     pub cava_size: u8,
     /// Visualiser settings changed in ferrosonic.
@@ -217,9 +216,9 @@ pub struct SettingsState {
     /// The user's own cava config, as read at the last cava start.
     pub cava_user: CavaUserConfig,
     /// Takes effect on next TUI launch.
-    pub daemon_enabled: bool,
+    pub daemon_enabled: crate::config::Switch,
     /// Auto-continue with random songs when the queue ends. Daemon fetches a fresh batch and keeps playing.
-    pub auto_continue: bool,
+    pub auto_continue: crate::config::Switch,
     /// Repeat mode for the queue. Cycled by `r` globally.
     pub repeat_mode: crate::config::RepeatMode,
     /// Replay gain mode applied by mpv.
@@ -227,15 +226,15 @@ pub struct SettingsState {
     /// Replay gain preamp in dB.
     pub replay_gain_preamp: i8,
     /// Show cover art in the now-playing section.
-    pub cover_art: bool,
+    pub cover_art: crate::config::Switch,
     /// Total now-playing height (rows) when art is visible.
     pub cover_art_size: u8,
     /// Report plays to the server (scrobble / playbackReport).
-    pub scrobble: bool,
+    pub scrobble: crate::config::Switch,
     /// Show a desktop notification on track change.
-    pub notifications: bool,
+    pub notifications: crate::config::Switch,
     /// Apply the configured queue filter rules to bulk queue adds.
-    pub queue_filter: bool,
+    pub queue_filter: crate::config::Switch,
 }
 
 impl Default for SettingsState {
@@ -245,20 +244,20 @@ impl Default for SettingsState {
             closed: vec![SettingsSection::Visualizer],
             themes: vec![ThemeData::default_theme()],
             theme_index: 0,
-            cava_enabled: false,
+            cava_enabled: Switch::Off,
             cava_size: 40,
             cava_view: CavaView::default(),
             cava_user: CavaUserConfig::default(),
-            daemon_enabled: true,
-            auto_continue: false,
+            daemon_enabled: Switch::On,
+            auto_continue: Switch::Off,
             repeat_mode: crate::config::RepeatMode::Off,
             replay_gain: crate::config::ReplayGainMode::Off,
             replay_gain_preamp: 0,
-            cover_art: false,
+            cover_art: Switch::Off,
             cover_art_size: 16,
-            scrobble: true,
-            notifications: true,
-            queue_filter: true,
+            scrobble: Switch::On,
+            notifications: Switch::On,
+            queue_filter: Switch::On,
         }
     }
 }

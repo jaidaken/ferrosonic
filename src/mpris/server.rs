@@ -46,6 +46,17 @@ pub struct MprisPlayer {
     cover_cache: Mutex<Option<CoverCache>>,
 }
 
+/// A D-Bus time, which can be negative, in seconds.
+fn seconds(time: Time) -> f64 {
+    let micros = time.as_micros();
+    let secs = std::time::Duration::from_micros(micros.unsigned_abs()).as_secs_f64();
+    if micros < 0 {
+        -secs
+    } else {
+        secs
+    }
+}
+
 impl MprisPlayer {
     /// Bundle the shared state handles into a player. Must be called from within a tokio runtime; captures its handle for dispatching D-Bus control requests.
     pub fn new(
@@ -79,7 +90,6 @@ impl MprisPlayer {
     ///
     /// The lock spans the fetch+write so concurrent metadata pushes for the
     /// same track don't double-fetch or race on the shared tempfile.
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn cover_file_uri(&self, cover_id: &str) -> Option<String> {
         let mut guard = self.cover_cache.lock().await;
         if let Some(cache) = guard.as_ref() {
@@ -139,6 +149,7 @@ impl MprisPlayer {
             cover_id: cover_id.to_string(),
             file,
         });
+        drop(guard);
         Some(uri)
     }
 
@@ -251,23 +262,17 @@ impl PlayerInterface for MprisPlayer {
         ready(Ok(()))
     }
 
-    // i64 micros->f64: precision loss only past 2^52us (~142yr); irrelevant for a seek offset.
-    #[allow(clippy::cast_precision_loss)]
     fn seek(&self, offset: Time) -> impl Future<Output = fdo::Result<()>> + Send {
-        let offset_secs = offset.as_micros() as f64 / 1_000_000.0;
-        self.fire(DaemonRequest::SeekRelative(offset_secs));
+        self.fire(DaemonRequest::SeekRelative(seconds(offset)));
         ready(Ok(()))
     }
 
-    // i64 micros->f64: precision loss only past 2^52us (~142yr); irrelevant for a track position.
-    #[allow(clippy::cast_precision_loss)]
     fn set_position(
         &self,
         _track_id: TrackId,
         position: Time,
     ) -> impl Future<Output = fdo::Result<()>> + Send {
-        let position_secs = position.as_micros() as f64 / 1_000_000.0;
-        self.fire(DaemonRequest::Seek(position_secs));
+        self.fire(DaemonRequest::Seek(seconds(position)));
         ready(Ok(()))
     }
 
@@ -353,21 +358,16 @@ impl PlayerInterface for MprisPlayer {
         Ok(f64::from(self.daemon_state.read().await.config.volume) / 100.0)
     }
 
-    // f64->i32 `as` saturates; volume is the 0.0..=1.0 MPRIS range, so 0..=100.
-    #[allow(clippy::cast_possible_truncation)]
     fn set_volume(&self, volume: Volume) -> impl Future<Output = Result<()>> + Send {
-        let volume_int = (volume * 100.0) as i32;
-        self.fire(DaemonRequest::SetVolume(volume_int));
+        let percent = crate::num::i32_sat(crate::num::whole(volume * 100.0));
+        self.fire(DaemonRequest::SetVolume(percent));
         ready(Ok(()))
     }
 
-    // f64->i64 `as` saturates; position*1e6 micros is bounded by track length.
-    #[allow(clippy::cast_possible_truncation)]
     async fn position(&self) -> fdo::Result<Time> {
         let (now_playing, _) = self.get_state().await;
-        Ok(Time::from_micros(
-            (now_playing.position * 1_000_000.0) as i64,
-        ))
+        let micros = crate::num::whole(now_playing.position * 1_000_000.0);
+        Ok(Time::from_micros(i64::try_from(micros).unwrap_or(i64::MAX)))
     }
 
     fn minimum_rate(&self) -> impl Future<Output = fdo::Result<PlaybackRate>> + Send {

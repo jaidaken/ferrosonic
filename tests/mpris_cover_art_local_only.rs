@@ -2,11 +2,8 @@
 //! The TUI holds no password in daemon mode, so a server URL signed there is
 //! an invalid login that trips the server's lockout and refuses streams.
 
-mod common;
-
 use std::sync::Arc;
 
-use common::{song, TestDaemon};
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, SharedDaemonState};
 use ferrosonic::config::Config;
 use ferrosonic::ipc::client::DaemonClient;
@@ -14,6 +11,7 @@ use ferrosonic::ipc::InProcessClient;
 use ferrosonic::mpris::server::MprisPlayer;
 use mpris_server::PlayerInterface;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 /// The TUI's mirror as a daemon snapshot delivers it: server and user set, password stripped.
 fn tui_mirror(base_url: &str) -> SharedDaemonState {
@@ -38,7 +36,7 @@ async fn metadata_getter_never_carries_a_signed_server_url() {
     let ds = tui_mirror("https://example.com");
     play_song_with_cover(&ds, "mf-1").await;
     let client_state = new_shared_client_state(&Config::new());
-    let player = MprisPlayer::new(ds, client_state, common::RecordingClient::new());
+    let player = MprisPlayer::new(ds, client_state, testkit::RecordingClient::new());
 
     let md = player.metadata().await.expect("metadata");
 

@@ -1,6 +1,5 @@
 //! Real-mpv smoke test. Skipped when `mpv` is not on PATH.
 
-mod common;
 use ferrosonic::audio::mpv::MpvController;
 
 fn mpv_available() -> bool {
@@ -20,7 +19,7 @@ async fn real_mpv_starts_and_round_trips_basic_commands() {
         return;
     }
 
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     let socket = tempdir.path().join("real-mpv.sock");
     let mut mpv = MpvController::with_socket_path(socket);
     mpv.start().await.expect("start real mpv");
@@ -75,7 +74,7 @@ async fn real_mpv_launches_with_the_stored_replaygain_and_changes_it_live() -> T
         eprintln!("skipping: mpv binary not on PATH");
         return Ok(());
     }
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     let socket = tempdir.path().join("replaygain.sock");
     let mut mpv = MpvController::with_socket_path(socket.clone());
     mpv.set_replay_gain(ReplayGainMode::Track, 3).await?;
@@ -116,7 +115,7 @@ async fn daemon_start_mpv_launches_real_mpv_with_the_configured_replaygain() -> 
         eprintln!("skipping: mpv binary not on PATH");
         return Ok(());
     }
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     let socket = tempdir.path().join("daemon-replaygain.sock");
     let cfg = ferrosonic::config::Config {
         replay_gain: ReplayGainMode::Album,
@@ -156,7 +155,7 @@ async fn daemon_start_mpv_spawns_and_connects_real_mpv() {
         eprintln!("skipping: mpv binary not on PATH");
         return;
     }
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     let socket = tempdir.path().join("daemon-start.sock");
     let cfg = ferrosonic::config::Config::new();
     let state = ferrosonic::app::state::new_shared_daemon_state(cfg.clone());
@@ -180,7 +179,7 @@ async fn dropping_controller_kills_the_mpv_process_and_removes_the_socket() {
         eprintln!("skipping: mpv binary not on PATH");
         return;
     }
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     let socket = tempdir.path().join("drop-kill.sock");
     let socket_str = socket.to_string_lossy().to_string();
     {
@@ -206,7 +205,7 @@ async fn controller_respawns_mpv_after_an_external_kill() {
         eprintln!("skipping: mpv binary not on PATH");
         return;
     }
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     let socket = tempdir.path().join("respawn.sock");
     let socket_str = socket.to_string_lossy().to_string();
     let mut mpv = MpvController::with_socket_path(socket);

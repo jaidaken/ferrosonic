@@ -1,18 +1,16 @@
 //! Daemon-mode event pump: events reach the TUI state, a lagged stream is
 //! repaired from a fresh daemon snapshot, and a closed stream ends the pump.
 
-mod common;
-
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{render::empty_cover_art_state, songs, TestDaemon};
 use ferrosonic::app::event_pump::run_event_pump;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, SharedDaemonState};
 use ferrosonic::config::Config;
 use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::{DaemonEvent, InProcessClient};
 use serial_test::serial;
+use testkit::{render::empty_cover_art_state, songs, TestDaemon};
 use tokio::sync::broadcast;
 
 type R = Result<(), Box<dyn std::error::Error>>;

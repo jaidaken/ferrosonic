@@ -26,6 +26,7 @@ pub mod settings_rows;
 pub mod spawn_daemon;
 pub mod state;
 
+use crate::config::Switch;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +39,7 @@ use crossterm::{
 use ratatui::{backend::CrosstermBackend, Terminal};
 use tracing::{info, warn};
 
+use crate::app::client_state::Backend;
 use crate::app::models::SongOption;
 use crate::config::Config;
 use crate::daemon::DaemonCore;
@@ -80,47 +82,29 @@ pub struct App {
 impl App {
     /// Standalone-mode constructor: daemon core runs in-process.
     #[must_use]
-    // By-value ownership-transfer constructor; config is the owned input.
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: &Config) -> Self {
         let daemon_state = new_shared_daemon_state_with_restored_queue(config.clone());
-        let client_state = new_shared_client_state(&config);
-        let core = DaemonCore::new(daemon_state.clone(), &config);
-        let client: Arc<dyn DaemonClient> = Arc::new(InProcessClient::new(core.clone()));
-
+        let core = DaemonCore::new(daemon_state.clone(), config);
+        let client = Arc::new(InProcessClient::new(core.clone()));
+        let client_state = new_shared_client_state(config);
         Self {
             core: Some(core),
-            client,
-            daemon_state,
-            client_state,
-            cava_process: None,
-            cava_pty_master: None,
-            cava_parser: None,
-            cava_config: None,
-            cava_started: None,
-            cava_refused: None,
-            key_wait: None,
-            cover_art: std::sync::Arc::new(std::sync::Mutex::new(
-                crate::ui::cover_art::CoverArtState {
-                    picker: None,
-                    protocol_type: None,
-                    cell_size: (10, 20),
-                    current_id: None,
-                    image: None,
-                    protocol: None,
-                    chafa_cache: None,
-                },
-            )),
+            ..Self::over(client, daemon_state, client_state)
         }
     }
 
     /// Split-build constructor. `state.daemon` is a mirror populated
     /// from `DaemonRequest::Snapshot` and the event pump.
-    // By-value ownership-transfer constructor; config is the owned input.
-    #[allow(clippy::needless_pass_by_value)]
     pub fn with_remote_client(client: Arc<dyn DaemonClient>, config: Config) -> Self {
-        let daemon_state = new_shared_daemon_state(config.clone());
         let client_state = new_shared_client_state(&config);
+        Self::over(client, new_shared_daemon_state(config), client_state)
+    }
+
+    fn over(
+        client: Arc<dyn DaemonClient>,
+        daemon_state: SharedDaemonState,
+        client_state: SharedClientState,
+    ) -> Self {
         Self {
             core: None,
             client,
@@ -178,19 +162,19 @@ impl App {
         let mut cs = self.client_state.write().await;
         cs.cava_available = cava_available;
         if !cava_available {
-            cs.settings_state.cava_enabled = false;
+            cs.settings_state.cava_enabled = Switch::Off;
         }
     }
 
     /// Test seam: start mpv inside the daemon core, notify on error.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn start_mpv_with_notification(&self) {
         if let Some(ref core) = self.core {
             if let Err(e) = core.start_mpv().await {
                 warn!("Failed to start MPV: {} - audio playback won't work", e);
-                let mut cs = self.client_state.write().await;
-                cs.notify_error(format!("Failed to start MPV: {e}. Is mpv installed?"));
+                self.with_client(|client| {
+                    client.notify_error(format!("Failed to start MPV: {e}. Is mpv installed?"));
+                })
+                .await;
             } else {
                 info!("MPV started successfully, ready for playback");
             }
@@ -203,7 +187,11 @@ impl App {
     /// Returns an `Error` if the daemon request fails.
     pub async fn run(&mut self) -> Result<(), Error> {
         // A remote daemon (core == None) outlives the TUI; gate the quit prompt.
-        self.client_state.write().await.daemon_backed = self.core.is_none();
+        self.client_state.write().await.backend = if self.core.is_none() {
+            Backend::Daemon
+        } else {
+            Backend::InProcess
+        };
         self.spawn_signal_quit();
         let _term_guard = TerminalGuard::new_crossterm();
         let _poll_task = self
@@ -416,7 +404,7 @@ impl App {
                 cs.settings_state.cover_art,
             )
         };
-        if !enabled {
+        if !enabled.is_on() {
             return;
         }
         let Some(id) = id else { return };
@@ -598,8 +586,6 @@ impl App {
     ///
     /// # Errors
     /// Returns an `Error` if the daemon request fails.
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub async fn draw_once<B>(&mut self, terminal: &mut Terminal<B>) -> Result<(), Error>
     where
         B: ratatui::backend::Backend,
@@ -615,6 +601,8 @@ impl App {
         terminal
             .draw(|frame| ui::draw(frame, &mut bundle, &cover_art))
             .map_err(UiError::render)?;
+        drop(cs);
+        drop(ds);
         Ok(())
     }
 

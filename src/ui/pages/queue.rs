@@ -9,11 +9,10 @@ use ratatui::{
 };
 
 use crate::app::state::AppState;
+use crate::subsonic::models::Child;
 use crate::ui::styled_lines::rating_suffix;
 
 /// Render the Queue page.
-// Cohesive single match/render; splitting would fragment one logical unit.
-#[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame<'_>, area: Rect, state: &mut AppState<'_>) {
     let colors = *state.client.settings_state.theme_colors();
 
@@ -35,79 +34,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &mut AppState<'_>) {
         .queue
         .iter()
         .enumerate()
-        .map(|(i, song)| {
-            let is_current = state.daemon.queue_position == Some(i);
-            let is_selected = state.client.queue_state.selected == Some(i);
-            let is_played = state.daemon.queue_position.is_some_and(|pos| i < pos);
-            let is_starred = song.starred.is_some();
-
-            let indicator = if is_current { "▶ " } else { "  " };
-            let star_indicator = if is_starred { "★ " } else { "  " };
-
-            let artist = song.artist.clone().unwrap_or_default();
-            let duration = song.format_duration();
-            let track_info = match (song.disc_number, song.track) {
-                (Some(d), Some(t)) if d > 1 => format!(" [{d}.{t}]"),
-                (_, Some(t)) => format!(" [#{t}]"),
-                _ => String::new(),
-            };
-
-            let (title_style, artist_style, number_style) = if is_current {
-                (
-                    Style::default()
-                        .fg(colors.playing)
-                        .add_modifier(Modifier::BOLD),
-                    Style::default().fg(colors.playing),
-                    Style::default().fg(colors.playing),
-                )
-            } else if is_played {
-                (
-                    if is_selected {
-                        Style::default()
-                            .fg(colors.played)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(colors.played)
-                    },
-                    Style::default().fg(colors.muted),
-                    Style::default().fg(colors.muted),
-                )
-            } else if is_selected {
-                (
-                    Style::default()
-                        .fg(colors.primary)
-                        .add_modifier(Modifier::BOLD),
-                    Style::default().fg(colors.muted),
-                    Style::default().fg(colors.muted),
-                )
-            } else {
-                (
-                    Style::default().fg(colors.song),
-                    Style::default().fg(colors.muted),
-                    Style::default().fg(colors.muted),
-                )
-            };
-
-            let line = Line::from(vec![
-                Span::styled(format!("{:3}. ", i + 1), number_style),
-                Span::styled(indicator, Style::default().fg(colors.playing)),
-                Span::styled(
-                    star_indicator.to_string(),
-                    Style::default().fg(colors.playing),
-                ),
-                Span::styled(song.title.clone(), title_style),
-                Span::styled(track_info, Style::default().fg(colors.muted)),
-                if artist.is_empty() {
-                    Span::raw("")
-                } else {
-                    Span::styled(format!(" - {artist}"), artist_style)
-                },
-                Span::styled(format!(" [{duration}]"), Style::default().fg(colors.muted)),
-                Span::styled(rating_suffix(song), Style::default().fg(colors.muted)),
-            ]);
-
-            ListItem::new(line)
-        })
+        .map(|(i, song)| ListItem::new(queue_line(state, &colors, i, song)))
         .collect();
 
     let list = List::new(items)
@@ -129,6 +56,84 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &mut AppState<'_>) {
             &colors,
         );
     }
+}
+
+/// One queue row: number, play and star marks, title, track, artist, duration and rating.
+fn queue_line<'a>(
+    state: &AppState<'_>,
+    colors: &crate::ui::theme::ThemeColors,
+    i: usize,
+    song: &Child,
+) -> Line<'a> {
+    let is_current = state.daemon.queue_position == Some(i);
+    let is_selected = state.client.queue_state.selected == Some(i);
+    let is_played = state.daemon.queue_position.is_some_and(|pos| i < pos);
+    let is_starred = song.starred.is_some();
+
+    let indicator = if is_current { "▶ " } else { "  " };
+    let star_indicator = if is_starred { "★ " } else { "  " };
+
+    let artist = song.artist.clone().unwrap_or_default();
+    let duration = song.format_duration();
+    let track_info = match (song.disc_number, song.track) {
+        (Some(d), Some(t)) if d > 1 => format!(" [{d}.{t}]"),
+        (_, Some(t)) => format!(" [#{t}]"),
+        _ => String::new(),
+    };
+
+    let (title_style, artist_style, number_style) = if is_current {
+        (
+            Style::default()
+                .fg(colors.playing)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(colors.playing),
+            Style::default().fg(colors.playing),
+        )
+    } else if is_played {
+        (
+            if is_selected {
+                Style::default()
+                    .fg(colors.played)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(colors.played)
+            },
+            Style::default().fg(colors.muted),
+            Style::default().fg(colors.muted),
+        )
+    } else if is_selected {
+        (
+            Style::default()
+                .fg(colors.primary)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(colors.muted),
+            Style::default().fg(colors.muted),
+        )
+    } else {
+        (
+            Style::default().fg(colors.song),
+            Style::default().fg(colors.muted),
+            Style::default().fg(colors.muted),
+        )
+    };
+
+    Line::from(vec![
+        Span::styled(format!("{:3}. ", i + 1), number_style),
+        Span::styled(indicator, Style::default().fg(colors.playing)),
+        Span::styled(
+            star_indicator.to_string(),
+            Style::default().fg(colors.playing),
+        ),
+        Span::styled(song.title.clone(), title_style),
+        Span::styled(track_info, Style::default().fg(colors.muted)),
+        if artist.is_empty() {
+            Span::raw("")
+        } else {
+            Span::styled(format!(" - {artist}"), artist_style)
+        },
+        Span::styled(format!(" [{duration}]"), Style::default().fg(colors.muted)),
+        Span::styled(rating_suffix(song), Style::default().fg(colors.muted)),
+    ])
 }
 
 /// Draw the save-as-playlist input box over the bottom of the queue area.

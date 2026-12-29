@@ -1,13 +1,12 @@
 //! A slow music server never holds the keys, and a late answer never undoes a newer choice.
 
-mod common;
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{song, TestDaemon};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ferrosonic::app::event_source::ChannelEventSource;
 use ferrosonic::app::page_state::LibraryView;
 use ferrosonic::app::state::{Page, SharedClientState};
@@ -18,8 +17,9 @@ use ferrosonic::ipc::frame::{read_frame, write_frame, Frame};
 use ferrosonic::ipc::protocol::{DaemonEvent, DaemonRequest, DaemonResponse, IpcError};
 use ferrosonic::ipc::server::serve;
 use ferrosonic::subsonic::models::{Album, Child, Playlist};
-use ratatui::{backend::TestBackend, Terminal};
+use ratatui::{backend::TestBackend, layout::Rect, Terminal};
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 use tokio::sync::{broadcast, mpsc, watch};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -207,7 +207,7 @@ fn ids(songs: &[Child]) -> Vec<&str> {
 #[tokio::test]
 #[serial]
 async fn a_slow_server_save_gives_the_keys_back() -> R {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let client = GatedClient::new(&["save"], false);
     let app = app(client.clone(), Page::Server);
     {
@@ -239,7 +239,7 @@ async fn a_slow_server_save_gives_the_keys_back() -> R {
 #[tokio::test]
 #[serial]
 async fn a_late_album_does_not_replace_the_one_under_the_cursor() {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let client = GatedClient::new(&["b", "c"], false);
     let run = Running::start(album_app(client.clone()));
     run.press(KeyCode::Down).await;
@@ -258,7 +258,7 @@ async fn a_late_album_does_not_replace_the_one_under_the_cursor() {
 #[tokio::test]
 #[serial]
 async fn a_late_album_does_not_replace_what_plays() {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let client = GatedClient::new(&["a"], false);
     let run = Running::start(album_app(client.clone()));
     run.press(KeyCode::Enter).await;
@@ -273,7 +273,7 @@ async fn a_late_album_does_not_replace_what_plays() {
 #[tokio::test]
 #[serial]
 async fn a_song_edit_changes_the_playlist_in_the_pane_not_the_highlighted_one() -> R {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let client = GatedClient::new(&[], false);
     let mut app = playlist_app(client.clone(), &["s0", "s1"]);
     for code in [KeyCode::Down, KeyCode::Tab, KeyCode::Char('J')] {
@@ -300,7 +300,7 @@ async fn a_song_edit_changes_the_playlist_in_the_pane_not_the_highlighted_one() 
 #[tokio::test]
 #[serial]
 async fn a_playlist_edit_waits_for_the_one_before_and_a_failed_one_is_undone() {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let client = GatedClient::new(&["edit"], true);
     let app = playlist_app(client.clone(), &["s0", "s1", "s2"]);
     {
@@ -330,7 +330,7 @@ async fn a_playlist_edit_waits_for_the_one_before_and_a_failed_one_is_undone() {
 #[tokio::test]
 #[serial]
 async fn refresh_without_a_server_says_why_nothing_happens() -> R {
-    let _dir = common::tempdir();
+    let _dir = testkit::tempdir();
     let client = GatedClient::new(&[], false);
     let mut app = app(client.clone(), Page::Queue);
     app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL))
@@ -376,6 +376,73 @@ async fn the_daemon_answers_playback_while_the_music_server_hangs() -> R {
     })
     .await?;
     assert_eq!(first, 2);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn an_added_song_shows_in_the_open_playlist_so_a_move_keeps_it() -> R {
+    let _dir = testkit::tempdir();
+    let client = GatedClient::new(&[], false);
+    let mut app = playlist_app(client.clone(), &["s0", "s1"]);
+    app.client_state
+        .write()
+        .await
+        .open_playlist_picker(song("new", "new"));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await?;
+    // The stand-in server answers a playlist load with one song named after the playlist.
+    let cs = app.client_state.read().await;
+    assert_eq!(ids(&cs.playlists.songs), ["shown"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn the_mouse_acts_on_the_album_list_that_is_on_screen() -> R {
+    let _dir = testkit::tempdir();
+    let client = GatedClient::new(&[], false);
+    let mut app = album_app(client.clone());
+    app.client_state.write().await.layout.content_left = Some(Rect::new(0, 1, 20, 10));
+    let mouse = |kind| MouseEvent {
+        kind,
+        column: 3,
+        row: 3,
+        modifiers: KeyModifiers::NONE,
+    };
+    app.client_state.write().await.layout.content = Rect::new(0, 1, 40, 10);
+    app.handle_mouse(mouse(MouseEventKind::ScrollDown)).await?;
+    let selected = app.client_state.read().await.artists.album_selected;
+    assert_eq!(selected, Some(1), "the wheel moves one album down");
+    app.client_state.write().await.artists.album_selected = Some(0);
+    let click = mouse(MouseEventKind::Down(MouseButton::Left));
+    app.handle_mouse(click).await?;
+    let selected = app.client_state.read().await.artists.album_selected;
+    assert_eq!(selected, Some(1), "row 3 holds the second album");
+    app.handle_mouse(click).await?;
+    assert_eq!(client.played(), ["b"], "a double click plays it");
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_client_that_leaves_lets_the_idle_daemon_exit() -> R {
+    let td = TestDaemon::new().await;
+    let path = td.config_dir.path().join("idle.sock");
+    let (core, at) = (td.core.clone(), path.clone());
+    let server = tokio::spawn(async move { serve(core, &at).await });
+    eventually("the daemon listens", async || path.exists()).await;
+    let stream = tokio::net::UnixStream::connect(&path).await?;
+    eventually("the client counts", async || {
+        !td.core.is_idle_for_exit().await
+    })
+    .await;
+    drop(stream);
+    eventually("the daemon is idle again", async || {
+        td.core.is_idle_for_exit().await
+    })
+    .await;
     server.abort();
     Ok(())
 }

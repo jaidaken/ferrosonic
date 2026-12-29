@@ -3,13 +3,11 @@
 //! others. Asserts are per-row (the now-playing bar also shows the current
 //! track, so whole-screen counts would be brittle).
 
-mod common;
-
-use common::{render_styled, song, song_starred};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::state::Page;
 use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
+use testkit::{render_styled, song, song_starred};
 
 fn base() -> (DaemonState, ClientState) {
     let mut daemon = DaemonState::new(Config::new());

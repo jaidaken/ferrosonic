@@ -1,6 +1,5 @@
 //! config/paths.rs: every getter.
 
-mod common;
 use ferrosonic::config::paths::{
     config_dir, config_file, ensure_config_dir, log_file, mpv_socket_path, queue_file, themes_dir,
 };
@@ -9,7 +8,7 @@ use serial_test::serial;
 #[test]
 #[serial]
 fn config_dir_uses_override_env_var_when_set() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let d = config_dir().expect("override yields Some");
     assert_eq!(d, tmp.path());
@@ -33,7 +32,7 @@ fn config_dir_falls_back_to_xdg_default_when_no_override() {
 #[test]
 #[serial]
 fn config_file_appends_config_toml() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let f = config_file().expect("file path");
     assert!(f.ends_with("config.toml"));
@@ -43,7 +42,7 @@ fn config_file_appends_config_toml() {
 #[test]
 #[serial]
 fn themes_dir_appends_themes_segment() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let d = themes_dir().expect("themes dir");
     assert!(d.ends_with("themes"));
@@ -53,7 +52,7 @@ fn themes_dir_appends_themes_segment() {
 #[test]
 #[serial]
 fn log_file_appends_ferrosonic_log() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let f = log_file().expect("log path");
     assert!(f.ends_with("ferrosonic.log"));
@@ -63,7 +62,7 @@ fn log_file_appends_ferrosonic_log() {
 #[test]
 #[serial]
 fn queue_file_appends_queue_json() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let f = queue_file().expect("queue path");
     assert!(f.ends_with("queue.json"));
@@ -79,7 +78,7 @@ fn mpv_socket_path_lives_in_temp_dir() {
 #[test]
 #[serial]
 fn ensure_config_dir_creates_when_missing() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     let target = tmp.path().join("nested-fresh");
     std::env::set_var("FERROSONIC_CONFIG_DIR", &target);
     assert!(!target.exists());
@@ -92,7 +91,7 @@ fn ensure_config_dir_creates_when_missing() {
 #[test]
 #[serial]
 fn ensure_config_dir_is_idempotent_when_already_exists() {
-    let tmp = common::tempdir();
+    let tmp = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tmp.path());
     let r1 = ensure_config_dir().unwrap();
     let r2 = ensure_config_dir().unwrap();

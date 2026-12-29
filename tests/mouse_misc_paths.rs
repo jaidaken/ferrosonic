@@ -1,11 +1,11 @@
 //! Mouse paths in app/mouse.rs: progress-bar seek, quick-play clicks, queue clicks.
 
-mod common;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::state::Page;
 use ferrosonic::app::App;
 use ferrosonic::config::Config;
+use ferrosonic::config::Switch;
 use ferrosonic::subsonic::models::Child;
 use ratatui::layout::Rect;
 use serial_test::serial;
@@ -48,12 +48,12 @@ fn song(id: &str) -> Child {
 }
 
 async fn build_app() -> App {
-    let tempdir = common::tempdir();
+    let tempdir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", tempdir.path());
     std::mem::forget(tempdir);
     let mut config = Config::new();
-    config.daemon = false;
-    let app = App::new(config);
+    config.daemon = Switch::Off;
+    let app = App::new(&config);
     {
         let mut cs = app.client_state.write().await;
         cs.layout.header = Rect::new(0, 0, 80, 1);

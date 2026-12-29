@@ -1,7 +1,6 @@
 //! Spawn the ferrosonic binary attached to a real PTY, hit it with
 //! SIGTERM, assert clean exit. Exercises the event_loop wrapper.
 
-mod common;
 use std::os::unix::io::FromRawFd;
 use std::os::unix::process::CommandExt;
 use std::time::Duration;
@@ -32,8 +31,8 @@ fn open_pty() -> (std::fs::File, libc::c_int) {
 
 #[tokio::test]
 async fn ferrosonic_binary_event_loop_exits_on_sigterm_through_pty() {
-    let config_dir = common::tempdir();
-    let runtime_dir = common::tempdir();
+    let config_dir = testkit::tempdir();
+    let runtime_dir = testkit::tempdir();
 
     let (_master, slave) = open_pty();
 

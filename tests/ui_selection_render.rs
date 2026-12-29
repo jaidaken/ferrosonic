@@ -3,9 +3,6 @@
 //! highlight to every other row). Asserts the selected title's row carries
 //! highlight_fg and a non-selected title's row does not.
 
-mod common;
-
-use common::{render_styled, song};
 use ferrosonic::app::client_state::ClientState;
 use ferrosonic::app::models::SongOption;
 use ferrosonic::app::state::Page;
@@ -13,6 +10,7 @@ use ferrosonic::config::Config;
 use ferrosonic::daemon::DaemonState;
 use ferrosonic::subsonic::models::Playlist;
 use ratatui::style::Color;
+use testkit::{render_styled, song};
 
 const W: u16 = 120;
 const H: u16 = 30;
@@ -32,7 +30,7 @@ fn three() -> Vec<ferrosonic::subsonic::models::Child> {
 }
 
 fn assert_selected_row(
-    screen: &common::StyledScreen,
+    screen: &testkit::StyledScreen,
     cols: (u16, u16),
     color: Color,
     selected_title: &str,

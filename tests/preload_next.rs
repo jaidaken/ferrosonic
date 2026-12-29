@@ -1,11 +1,9 @@
 //! `preload_next_track` gapless: appends the next track to mpv playlist.
 
-mod common;
-
-use common::{songs, TestDaemon};
 use ferrosonic::config::RepeatMode;
 use serde_json::Value;
 use serial_test::serial;
+use testkit::{songs, TestDaemon};
 
 #[tokio::test]
 #[serial]

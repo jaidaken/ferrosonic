@@ -1,6 +1,6 @@
 //! The user's own cava config, end to end: read, refused, and accepted by a real cava.
 
-mod common;
+use ferrosonic::config::Switch;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -31,9 +31,9 @@ fn write_user_config(home: &Path, text: &str) -> R {
 async fn app(home: &Path, view: CavaView) -> App {
     std::env::set_var("FERROSONIC_CONFIG_DIR", home.join("ferrosonic"));
     let mut config = Config::new();
-    config.daemon = false;
+    config.daemon = Switch::Off;
     config.cava_overrides = view;
-    let app = App::new(config);
+    let app = App::new(&config);
     let mut cs = app.client_state.write().await;
     cs.cava_available = true;
     cs.settings_state.selected = SettingsField::Cava.into();
@@ -90,7 +90,7 @@ async fn screen_text(app: &App) -> String {
 #[tokio::test]
 #[serial]
 async fn a_refused_cava_config_is_reported_and_cava_restarts_without_it() -> R {
-    let home = common::tempdir();
+    let home = testkit::tempdir();
     let path = fake_cava(
         home.path(),
         "#!/bin/sh\nif grep -q 'not ini' \"$2\"; then echo 'syntax error'; exit 1; fi\necho BARS\nexec sleep 20\n",
@@ -129,7 +129,7 @@ fn fake_cava(home: &Path, script: &str) -> Result<String, Box<dyn std::error::Er
 #[tokio::test]
 #[serial]
 async fn a_cava_that_always_fails_does_not_blame_the_users_config() -> R {
-    let home = common::tempdir();
+    let home = testkit::tempdir();
     let path = fake_cava(home.path(), "#!/bin/sh\necho 'no audio'\nexit 1\n")?;
     write_user_config(home.path(), "[general]\nframerate = 30\n")?;
     let mut app = app(home.path(), CavaView::default()).await;
@@ -150,7 +150,7 @@ async fn a_cava_that_always_fails_does_not_blame_the_users_config() -> R {
 #[tokio::test]
 #[serial]
 async fn a_step_starts_from_the_cava_config_as_it_is_now() -> R {
-    let home = common::tempdir();
+    let home = testkit::tempdir();
     write_user_config(home.path(), "[general]\nframerate = 30\n")?;
     let mut app = app(home.path(), CavaView::default()).await;
     app.handle_event(press(KeyCode::F(6))).await?;
@@ -174,7 +174,7 @@ async fn a_real_cava_accepts_every_orientation_channel_and_axes_combination() ->
         eprintln!("skipping: cava binary not available");
         return Ok(());
     }
-    let home = common::tempdir();
+    let home = testkit::tempdir();
     // Control: a config cava does refuse must show up within the same wait.
     write_user_config(home.path(), "[color]\ntheme = 'missing'\n")?;
     let mut refused = app(home.path(), CavaView::default()).await;

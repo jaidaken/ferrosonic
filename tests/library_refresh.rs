@@ -1,11 +1,8 @@
 //! Library changes on the server reach the daemon caches and the TUI mirror
 //! without a daemon restart: explicit refresh, server scans, and in-flight fetches.
 
-mod common;
-
 use std::sync::Arc;
 
-use common::{render::empty_cover_art_state, TestDaemon};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ferrosonic::app::page_state::LibraryView;
 use ferrosonic::app::{apply_event, App};
@@ -16,6 +13,7 @@ use ferrosonic::secret::Secret;
 use ferrosonic::subsonic::models::{Album, Child};
 use serde_json::json;
 use serial_test::serial;
+use testkit::{render::empty_cover_art_state, TestDaemon};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

@@ -1,16 +1,14 @@
 //! Queue snapshot save / load via `QueueSnapshot` and the path env var.
 
-mod common;
-
-use common::{song, songs};
 use ferrosonic::daemon::persistence::QueueSnapshot;
 use ferrosonic::io_util::atomic_write_bytes;
 use serial_test::serial;
+use testkit::{song, songs};
 
 #[tokio::test]
 #[serial]
 async fn save_then_load_restores_queue_and_position() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
 
     let snap = QueueSnapshot {
@@ -29,7 +27,7 @@ async fn save_then_load_restores_queue_and_position() {
 #[tokio::test]
 #[serial]
 async fn load_with_no_file_returns_none() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
 
     let r = QueueSnapshot::load();
@@ -39,7 +37,7 @@ async fn load_with_no_file_returns_none() {
 #[tokio::test]
 #[serial]
 async fn load_with_corrupt_json_returns_none() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
     atomic_write_bytes(&dir.path().join("queue.json"), b"{not valid json").unwrap();
 
@@ -50,7 +48,7 @@ async fn load_with_corrupt_json_returns_none() {
 #[tokio::test]
 #[serial]
 async fn save_is_atomic_via_temp_file_rename() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
 
     let snap = QueueSnapshot {
@@ -78,7 +76,7 @@ async fn save_is_atomic_via_temp_file_rename() {
 #[tokio::test]
 #[serial]
 async fn empty_queue_round_trips() {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("FERROSONIC_CONFIG_DIR", dir.path());
 
     let snap = QueueSnapshot {

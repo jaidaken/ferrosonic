@@ -1,9 +1,8 @@
 //! A request or save that fails is reported, undone on screen, and never ends the session.
 
-mod common;
+use ferrosonic::config::Switch;
 use std::time::Duration;
 
-use common::TestDaemon;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ferrosonic::app::event_source::ChannelEventSource;
 use ferrosonic::app::settings_rows::SettingsSection;
@@ -12,6 +11,7 @@ use ferrosonic::config::Config;
 use ferrosonic::io_util::atomic_write_bytes;
 use ratatui::{backend::TestBackend, Terminal};
 use serial_test::serial;
+use testkit::TestDaemon;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -29,8 +29,8 @@ fn break_saves(dir: &std::path::Path) -> R {
 
 fn local_app() -> App {
     let mut config = Config::new();
-    config.daemon = false;
-    App::new(config)
+    config.daemon = Switch::Off;
+    App::new(&config)
 }
 
 async fn note(app: &App) -> String {
@@ -43,7 +43,7 @@ async fn note(app: &App) -> String {
 #[tokio::test]
 #[serial]
 async fn every_setting_goes_back_when_its_save_fails() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     std::env::set_var("XDG_CONFIG_HOME", dir.path());
     break_saves(dir.path())?;
     let mut app = local_app();
@@ -69,7 +69,7 @@ async fn every_setting_goes_back_when_its_save_fails() -> R {
 #[tokio::test]
 #[serial]
 async fn a_failed_request_does_not_end_the_session() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     break_saves(dir.path())?;
     let mut app = local_app();
     let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
@@ -109,7 +109,7 @@ async fn a_failed_request_does_not_end_the_session() -> R {
 #[tokio::test]
 #[serial]
 async fn repeat_goes_back_when_its_save_fails() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     break_saves(dir.path())?;
     let mut app = local_app();
     let before = app.client_state.read().await.settings_state.repeat_mode;
@@ -123,7 +123,7 @@ async fn repeat_goes_back_when_its_save_fails() -> R {
 #[test]
 #[serial]
 fn an_environment_password_is_never_saved() -> R {
-    let dir = common::tempdir();
+    let dir = testkit::tempdir();
     let path = dir.path().join("config.toml");
     for (inline, kept) in [
         ("", None),

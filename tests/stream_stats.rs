@@ -3,9 +3,6 @@
 //! `StreamStatsChanged` event (never `NowPlayingChanged`, which fans out to
 //! MPRIS/D-Bus), and rendered in the now-playing quality row.
 
-mod common;
-
-use common::{fixtures::song, TestDaemon};
 use ferrosonic::daemon::state::{NowPlaying, PlaybackState};
 use ferrosonic::ipc::protocol::DaemonEvent;
 use ferrosonic::subsonic::models::Child;
@@ -16,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::widgets::Widget;
 use serde_json::json;
 use serial_test::serial;
+use testkit::{fixtures::song, TestDaemon};
 
 async fn seed_playing(td: &TestDaemon, c: Child) {
     let mut s = td.state.write().await;

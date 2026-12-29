@@ -1,10 +1,9 @@
 //! daemon/core.rs: auto_continue advance + prev wrap branches.
 
-mod common;
-
-use common::{song, TestDaemon};
 use ferrosonic::config::RepeatMode;
+use ferrosonic::config::Switch;
 use serial_test::serial;
+use testkit::{song, TestDaemon};
 
 #[tokio::test]
 #[serial]
@@ -15,7 +14,7 @@ async fn next_track_at_end_with_auto_continue_and_random_appends_and_plays() {
         let mut s = td.state.write().await;
         s.queue = vec![song("last", "Last")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.repeat_mode = RepeatMode::Off;
     }
     let _ = td.core.next_track().await;
@@ -44,7 +43,7 @@ async fn advance_auto_at_end_with_auto_continue_appends_random_songs() {
         let mut s = td.state.write().await;
         s.queue = vec![song("only", "Only")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.repeat_mode = RepeatMode::Off;
     }
     let _ = td.core.advance_auto().await;
@@ -74,7 +73,7 @@ async fn auto_continue_does_not_requeue_already_played_songs() {
         let mut s = td.state.write().await;
         s.queue = vec![song("song-0", "Already Played")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.repeat_mode = RepeatMode::Off;
     }
     let _ = td.core.advance_auto().await;
@@ -111,7 +110,7 @@ async fn auto_continue_allows_repeats_once_every_candidate_is_queued() {
         let mut s = td.state.write().await;
         s.queue = vec![song("song-0", "A"), song("song-1", "B")];
         s.queue_position = Some(1);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.repeat_mode = RepeatMode::Off;
     }
     let _ = td.core.advance_auto().await;
@@ -191,7 +190,7 @@ async fn next_track_at_end_with_auto_continue_no_songs_response_notifies() {
         let mut s = td.state.write().await;
         s.queue = vec![song("last", "Last")];
         s.queue_position = Some(0);
-        s.config.auto_continue = true;
+        s.config.auto_continue = Switch::On;
         s.config.repeat_mode = RepeatMode::Off;
     }
     let _ = td.core.next_track().await;

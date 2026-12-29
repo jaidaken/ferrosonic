@@ -1,16 +1,14 @@
 //! MPRIS dispatch: PlayerInterface methods route to the right DaemonRequest.
 
-mod common;
-
 use std::sync::Arc;
 
-use common::RecordingClient;
 use ferrosonic::app::state::{new_shared_client_state, new_shared_daemon_state, SharedDaemonState};
 use ferrosonic::config::Config;
 use ferrosonic::daemon::state::PlaybackState;
 use ferrosonic::ipc::protocol::DaemonRequest;
 use ferrosonic::mpris::server::MprisPlayer;
 use mpris_server::{PlaybackStatus, PlayerInterface, Time, TrackId};
+use testkit::RecordingClient;
 
 fn build_player() -> (MprisPlayer, Arc<RecordingClient>, SharedDaemonState) {
     let config = Config::new();
@@ -125,7 +123,7 @@ async fn mpris_metadata_reflects_now_playing() {
     let (player, _, daemon_state) = build_player();
     {
         let mut s = daemon_state.write().await;
-        let mut sng = common::song("abc", "Lullaby");
+        let mut sng = testkit::song("abc", "Lullaby");
         sng.artist = Some("The Cure".into());
         sng.album = Some("Disintegration".into());
         sng.duration = Some(243);
@@ -148,7 +146,7 @@ async fn mpris_can_go_next_and_previous_track_queue_position() {
     let (player, _, daemon_state) = build_player();
     {
         let mut s = daemon_state.write().await;
-        s.queue = common::songs("t", 3);
+        s.queue = testkit::songs("t", 3);
         s.queue_position = Some(1);
     }
 
@@ -180,7 +178,7 @@ async fn mpris_can_play_tracks_queue_non_empty() {
 
     {
         let mut s = daemon_state.write().await;
-        s.queue.push(common::song("a", "A"));
+        s.queue.push(testkit::song("a", "A"));
     }
     assert!(player.can_play().await.unwrap());
 }
