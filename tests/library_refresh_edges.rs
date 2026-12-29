@@ -178,7 +178,7 @@ async fn playlist_loaded_between_resets_is_cached() {
         .expect_get_playlist("pl-1", "Road Trip", &["One", "Two"])
         .await;
 
-    let songs = td.core.load_playlist_songs("pl-1").await;
+    let songs = td.core.load_playlist_songs("pl-1").await.unwrap();
 
     assert_eq!(songs.len(), 2);
     let cached: Vec<String> = td

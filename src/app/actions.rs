@@ -94,7 +94,7 @@ impl App {
     }
 
     /// A handle on the same client and state, without the visualizer or the daemon core.
-    fn twin(&self) -> Self {
+    pub(super) fn twin(&self) -> Self {
         Self {
             cover_art: self.cover_art.clone(),
             ..Self::over(

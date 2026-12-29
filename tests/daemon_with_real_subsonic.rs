@@ -50,7 +50,7 @@ async fn search_returns_real_results_from_fake_subsonic() {
     td.fake_subsonic
         .expect_search3(&["MatchedArtist"], &["MatchedAlbum"], &["MatchedSong"])
         .await;
-    let r = td.core.search("query", 10, 10, 10).await;
+    let r = td.core.search("query", 10, 10, 10).await.unwrap();
     assert_eq!(r.artist.len(), 1);
     assert_eq!(r.album.len(), 1);
     assert_eq!(r.song.len(), 1);
@@ -63,7 +63,7 @@ async fn load_artist_populates_albums_cache() {
     td.fake_subsonic
         .expect_get_artist("a0", "An Artist", &["Album One"])
         .await;
-    td.core.load_artist("a0").await;
+    td.core.load_artist("a0").await.unwrap();
     let s = td.state.read().await;
     assert!(s.library.albums_cache.contains_key("a0"));
 }
@@ -75,7 +75,7 @@ async fn load_album_songs_returns_real_songs() {
     td.fake_subsonic
         .expect_get_album("alb0", "Alb", &["s0", "s1"])
         .await;
-    let songs = td.core.load_album_songs("alb0").await;
+    let songs = td.core.load_album_songs("alb0").await.unwrap();
     assert_eq!(songs.len(), 2);
 }
 
@@ -86,7 +86,7 @@ async fn load_playlist_songs_returns_real_songs() {
     td.fake_subsonic
         .expect_get_playlist("p0", "Mix", &["s0", "s1", "s2"])
         .await;
-    let songs = td.core.load_playlist_songs("p0").await;
+    let songs = td.core.load_playlist_songs("p0").await.unwrap();
     assert_eq!(songs.len(), 3);
 }
 

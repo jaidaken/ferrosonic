@@ -281,11 +281,32 @@ impl DaemonCore {
 
     /// The configured Subsonic client, or a not-configured error.
     async fn subsonic_client(&self) -> Result<crate::subsonic::SubsonicClient, Error> {
-        self.subsonic.read().await.clone().ok_or_else(|| {
+        Ok(self.server().await?.0)
+    }
+
+    /// The configured client with the cache generation, or a not-configured error.
+    pub(super) async fn server(
+        &self,
+    ) -> Result<(crate::subsonic::SubsonicClient, (u64, u64)), Error> {
+        self.client_and_generation().await.ok_or_else(|| {
             Error::Subsonic(crate::error::SubsonicError::Api {
                 code: 0,
                 message: "Subsonic client not configured".to_string(),
             })
+        })
+    }
+
+    /// Songs of a playlist the server just changed. The change stands even when
+    /// they fail to load, so that is a notification and not a failed edit.
+    async fn songs_after_edit(self: &Arc<Self>, playlist_id: &str) -> Vec<Child> {
+        let songs = self.load_playlist_songs(playlist_id).await;
+        self.refresh_playlists().await;
+        songs.unwrap_or_else(|e| {
+            self.emit(DaemonEvent::Notification {
+                message: format!("Playlist saved, but it did not load again: {e}"),
+                is_error: true,
+            });
+            Vec::new()
         })
     }
 
@@ -331,9 +352,7 @@ impl DaemonCore {
             .playlist_add_song(playlist_id, song_id)
             .await
             .map_err(Error::Subsonic)?;
-        let songs = self.load_playlist_songs(playlist_id).await;
-        self.refresh_playlists().await;
-        Ok(songs)
+        Ok(self.songs_after_edit(playlist_id).await)
     }
 
     /// Remove the song at `index` from playlist `playlist_id`; returns the refreshed songs.
@@ -350,9 +369,7 @@ impl DaemonCore {
             .playlist_remove_index(playlist_id, index)
             .await
             .map_err(Error::Subsonic)?;
-        let songs = self.load_playlist_songs(playlist_id).await;
-        self.refresh_playlists().await;
-        Ok(songs)
+        Ok(self.songs_after_edit(playlist_id).await)
     }
 
     /// Replace playlist `playlist_id`'s songs with `song_ids`, in order; returns the refreshed songs.
@@ -369,9 +386,7 @@ impl DaemonCore {
             .set_playlist_songs(playlist_id, song_ids)
             .await
             .map_err(Error::Subsonic)?;
-        let songs = self.load_playlist_songs(playlist_id).await;
-        self.refresh_playlists().await;
-        Ok(songs)
+        Ok(self.songs_after_edit(playlist_id).await)
     }
 
     /// Star or unstar `song_id`; returns the new starred state.
@@ -477,13 +492,14 @@ impl DaemonCore {
     }
 
     /// Fetch one artist's albums, cache and broadcast them, and return them.
-    /// `None` when no server is configured or the fetch fails, so a caller
-    /// never mistakes a failure for an artist with no albums.
+    ///
+    /// # Errors
+    /// Returns an `Error` without a server, or if the server request fails.
     pub async fn load_artist(
         self: &Arc<Self>,
         artist_id: &str,
-    ) -> Option<Vec<crate::subsonic::models::Album>> {
-        let (client, gen) = self.client_and_generation().await?;
+    ) -> Result<Vec<crate::subsonic::models::Album>, Error> {
+        let (client, gen) = self.server().await?;
         match client.get_artist(artist_id).await {
             Ok((_artist, mut albums)) => {
                 // Discography order: oldest original-release year first, undated last.
@@ -508,39 +524,34 @@ impl DaemonCore {
                 } else {
                     debug!("artist {artist_id} fetched across a library reset; not cached");
                 }
-                Some(albums)
+                Ok(albums)
             }
             Err(e) => {
                 error!("Failed to load albums: {}", e);
-                self.emit(DaemonEvent::Notification {
-                    message: format!("Failed to load albums: {e}"),
-                    is_error: true,
-                });
-                None
+                Err(Error::Subsonic(e))
             }
         }
     }
 
     /// Fetch the full album library for the flat album-list view. The IPC
     /// caller gets the list in its reply; the daemon keeps no copy.
-    pub async fn load_all_albums(self: &Arc<Self>) -> Vec<crate::subsonic::models::Album> {
-        let Some(client) = self.subsonic.read().await.clone() else {
-            return Vec::new();
-        };
-        match client.get_all_albums().await {
-            Ok(albums) => {
-                info!("Loaded {} albums (flat list)", albums.len());
-                albums
-            }
-            Err(e) => {
+    ///
+    /// # Errors
+    /// Returns an `Error` without a server, or if the server request fails.
+    pub async fn load_all_albums(
+        self: &Arc<Self>,
+    ) -> Result<Vec<crate::subsonic::models::Album>, Error> {
+        let albums = self
+            .subsonic_client()
+            .await?
+            .get_all_albums()
+            .await
+            .map_err(|e| {
                 error!("Failed to load album list: {}", e);
-                self.emit(DaemonEvent::Notification {
-                    message: format!("Failed to load albums: {e}"),
-                    is_error: true,
-                });
-                Vec::new()
-            }
-        }
+                Error::Subsonic(e)
+            })?;
+        info!("Loaded {} albums (flat list)", albums.len());
+        Ok(albums)
     }
 }
 

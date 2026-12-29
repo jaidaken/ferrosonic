@@ -89,8 +89,8 @@
 
 - **Refresh without a server says so** instead of "Refreshing..." with no result.
 
-- **A failed album or playlist load keeps its error message.** "Album has no
-  songs" or "Loaded playlist (0 songs)" replaced it.
+- **A failed load shows the server's reason.** "Album has no songs", "Loaded
+  playlist (0 songs)" or an empty search result used to hide it.
 
 - **Clicks and the mouse wheel work in the album list.** They acted on the
   hidden artist tree.

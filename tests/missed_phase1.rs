@@ -163,7 +163,7 @@ async fn load_album_songs_cache_hit_uses_cached_value() {
             vec![song("cached-s0"), song("cached-s1")],
         );
     }
-    let songs = td.core.load_album_songs("alb-cached").await;
+    let songs = td.core.load_album_songs("alb-cached").await.unwrap();
     assert_eq!(
         songs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         vec!["cached-s0", "cached-s1"],

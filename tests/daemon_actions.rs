@@ -177,16 +177,13 @@ async fn shuffle_library_with_no_subsonic_does_not_crash() {
 
 #[tokio::test]
 #[serial]
-async fn search_with_no_subsonic_returns_empty() {
+async fn search_with_no_server_answer_fails() {
     let td = TestDaemon::new().await;
     {
         let mut s = td.state.write().await;
         s.config.base_url.clear();
     }
-    let r = td.core.search("query", 10, 10, 10).await;
-    assert!(r.artist.is_empty());
-    assert!(r.album.is_empty());
-    assert!(r.song.is_empty());
+    assert!(td.core.search("query", 10, 10, 10).await.is_err());
 }
 
 #[tokio::test]

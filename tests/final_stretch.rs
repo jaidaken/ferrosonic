@@ -95,49 +95,46 @@ async fn refresh_playlists_with_no_subsonic_client_is_silent() {
 
 #[tokio::test]
 #[serial]
-async fn load_album_songs_with_no_subsonic_client_returns_empty() {
+async fn load_album_songs_with_no_subsonic_client_fails() {
     let td = TestDaemon::new().await;
     {
         let mut sub = td.core.subsonic.write().await;
         *sub = None;
     }
-    let songs = td.core.load_album_songs("any").await;
-    assert!(songs.is_empty());
+    assert!(td.core.load_album_songs("any").await.is_err());
 }
 
 #[tokio::test]
 #[serial]
-async fn load_playlist_songs_with_no_subsonic_client_returns_empty() {
+async fn load_playlist_songs_with_no_subsonic_client_fails() {
     let td = TestDaemon::new().await;
     {
         let mut sub = td.core.subsonic.write().await;
         *sub = None;
     }
-    let songs = td.core.load_playlist_songs("any").await;
-    assert!(songs.is_empty());
+    assert!(td.core.load_playlist_songs("any").await.is_err());
 }
 
 #[tokio::test]
 #[serial]
-async fn search_with_no_subsonic_client_returns_empty() {
+async fn search_with_no_subsonic_client_fails() {
     let td = TestDaemon::new().await;
     {
         let mut sub = td.core.subsonic.write().await;
         *sub = None;
     }
-    let r = td.core.search("x", 5, 5, 5).await;
-    assert!(r.artist.is_empty() && r.album.is_empty() && r.song.is_empty());
+    assert!(td.core.search("x", 5, 5, 5).await.is_err());
 }
 
 #[tokio::test]
 #[serial]
-async fn load_artist_with_no_subsonic_client_is_silent() {
+async fn load_artist_with_no_subsonic_client_fails() {
     let td = TestDaemon::new().await;
     {
         let mut sub = td.core.subsonic.write().await;
         *sub = None;
     }
-    td.core.load_artist("any").await;
+    assert!(td.core.load_artist("any").await.is_err());
 }
 
 #[tokio::test]

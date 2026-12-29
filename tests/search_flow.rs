@@ -11,7 +11,7 @@ async fn search_parses_artists_albums_songs() {
         .expect_search3(&["The Cure"], &["Disintegration"], &["Lullaby"])
         .await;
 
-    let results = td.core.search("cure", 5, 5, 5).await;
+    let results = td.core.search("cure", 5, 5, 5).await.unwrap();
 
     assert_eq!(results.artist.len(), 1);
     assert_eq!(results.artist[0].name, "The Cure");
@@ -27,7 +27,7 @@ async fn search_handles_empty_response() {
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_search3(&[], &[], &[]).await;
 
-    let results = td.core.search("nothing", 5, 5, 5).await;
+    let results = td.core.search("nothing", 5, 5, 5).await.unwrap();
 
     assert!(results.artist.is_empty());
     assert!(results.album.is_empty());
@@ -42,7 +42,7 @@ async fn search_passes_query_and_counts_in_url() {
         .expect_search3(&["X"], &["Y"], &["Z"])
         .await;
 
-    td.core.search("my query", 3, 7, 11).await;
+    td.core.search("my query", 3, 7, 11).await.unwrap();
 
     let reqs = td.fake_subsonic.received_requests().await;
     assert!(
@@ -78,15 +78,12 @@ async fn search_passes_query_and_counts_in_url() {
 
 #[tokio::test]
 #[serial]
-async fn search_with_no_subsonic_client_returns_empty() {
+async fn search_with_no_subsonic_client_fails() {
     let td = TestDaemon::new().await;
     {
         let mut sub = td.core.subsonic.write().await;
         *sub = None;
     }
 
-    let results = td.core.search("anything", 5, 5, 5).await;
-    assert!(results.artist.is_empty());
-    assert!(results.album.is_empty());
-    assert!(results.song.is_empty());
+    assert!(td.core.search("anything", 5, 5, 5).await.is_err());
 }

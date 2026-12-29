@@ -82,6 +82,9 @@ impl DaemonClient for GatedClient {
                 self.pass(&id).await;
                 Ok(DaemonResponse::PlaylistSongs(vec![song(&id, &id)]))
             }
+            DaemonRequest::AddSongToPlaylist { playlist_id, .. } => {
+                Ok(DaemonResponse::PlaylistSongs(vec![song(&playlist_id, "")]))
+            }
             DaemonRequest::UpdateServerConfig { .. } => {
                 self.pass("save").await;
                 Ok(DaemonResponse::Ok)
@@ -444,5 +447,22 @@ async fn a_client_that_leaves_lets_the_idle_daemon_exit() -> R {
     })
     .await;
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn enter_opens_the_highlighted_playlist() -> R {
+    let _dir = testkit::tempdir();
+    let client = GatedClient::new(&[], false);
+    let mut app = playlist_app(client.clone(), &["s0"]);
+    for code in [KeyCode::Down, KeyCode::Enter] {
+        app.handle_key(KeyEvent::new(code, KeyModifiers::NONE))
+            .await?;
+    }
+    let cs = app.client_state.read().await;
+    assert_eq!(ids(&cs.playlists.songs), ["other"]);
+    assert_eq!(cs.playlists.loaded.as_deref(), Some("other"));
+    assert_eq!(cs.playlists.focus, 1);
     Ok(())
 }

@@ -265,7 +265,7 @@ async fn album_fetched_across_a_reset_is_returned_but_not_cached() -> R {
         .expect_get_album_with_delay("al-1", "Album", &["Old"], 300)
         .await;
     let core = td.core.clone();
-    let fetch = tokio::spawn(async move { core.load_album_songs("al-1").await });
+    let fetch = tokio::spawn(async move { core.load_album_songs("al-1").await.unwrap() });
     for _ in 0..200 {
         if td.fake_subsonic.request_count("getAlbum").await > 0 {
             break;

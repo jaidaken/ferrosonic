@@ -121,20 +121,12 @@ impl App {
     }
 
     async fn load_and_expand(&self, artist: Artist) {
-        let reply = self
-            .client
-            .request(DaemonRequest::LoadArtist(artist.id.clone()))
-            .await;
-        self.with_client(|client| {
-            if matches!(reply, Ok(DaemonResponse::ArtistAlbums(_))) {
-                // Cache + AlbumsChanged event already emitted by daemon.
-                client.artists.expanded.insert(artist.id);
-                info!("Loaded albums for {}", artist.name);
-            } else {
-                client.notify_error("Failed to load artist");
-            }
-        })
-        .await;
+        if self.load_artist_albums(&artist.id).await.is_some() {
+            info!("Loaded albums for {}", artist.name);
+            // Cache + AlbumsChanged event already emitted by daemon.
+            let mut cs = self.client_state.write().await;
+            cs.artists.expanded.insert(artist.id);
+        }
     }
 
     /// Songs of an album that is about to play. `None` when there are none; the user is told why.
@@ -195,10 +187,10 @@ impl App {
     }
 
     fn spawn_search(&self, query: String, gen: u64) {
-        let client = self.client.clone();
-        let client_state = self.client_state.clone();
+        let app = self.twin();
         tokio::spawn(async move {
-            let resp = client
+            let resp = app
+                .client
                 .request(DaemonRequest::Search {
                     query,
                     artist_count: 100,
@@ -206,31 +198,41 @@ impl App {
                     song_count: 200,
                 })
                 .await;
-            if let Ok(DaemonResponse::SearchResults(r)) = resp {
-                let mut cs = client_state.write().await;
-                // Stale: user typed again since this request was issued.
-                if cs.artists.search_gen == gen {
-                    cs.artists.search_results = Some(r);
-                }
+            // Stale: user typed again since this request was issued.
+            if app.client_state.read().await.artists.search_gen != gen {
+                return;
             }
+            let found = match resp {
+                Ok(DaemonResponse::SearchResults(r)) => r,
+                other => app
+                    .report_load_failure("the search results", other)
+                    .await
+                    .unwrap_or_default(),
+            };
+            app.with_client(|client| {
+                if client.artists.search_gen == gen {
+                    client.artists.search_results = Some(found);
+                }
+            })
+            .await;
         });
     }
 
     /// Fetch off the input path so a large library doesn't freeze the UI.
     fn spawn_album_list_load(&self, sort: AlbumSort) {
-        let client = self.client.clone();
-        let client_state = self.client_state.clone();
+        let app = self.twin();
         tokio::spawn(async move {
-            let albums = match client.request(DaemonRequest::LoadAllAlbums).await {
-                Ok(DaemonResponse::AllAlbums(a)) => a,
-                _ => Vec::new(),
+            let albums = match app.client.request(DaemonRequest::LoadAllAlbums).await {
+                Ok(DaemonResponse::AllAlbums(albums)) => Some(albums),
+                other => app.report_load_failure("the album list", other).await,
             };
-            let first = client_state.write().await.artists.list_albums(albums, sort);
+            let Some(albums) = albums else { return };
+            let first = app
+                .with_client(|client| client.artists.list_albums(albums, sort))
+                .await;
             let Some((id, turn)) = first else { return };
-            if let Ok(DaemonResponse::AlbumSongs(songs)) =
-                client.request(DaemonRequest::LoadAlbum(id)).await
-            {
-                client_state.write().await.artists.show(songs, turn);
+            if let Some(songs) = app.load_album(&id).await {
+                app.client_state.write().await.artists.show(songs, turn);
             }
         });
     }

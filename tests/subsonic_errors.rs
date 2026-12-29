@@ -33,13 +33,10 @@ async fn http_500_does_not_crash_refresh() {
 
 #[tokio::test]
 #[serial]
-async fn http_404_does_not_crash_search() {
+async fn http_404_is_a_failed_search() {
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_http_status("search3", 404).await;
-    let results = td.core.search("anything", 1, 1, 1).await;
-    assert!(results.artist.is_empty());
-    assert!(results.album.is_empty());
-    assert!(results.song.is_empty());
+    assert!(td.core.search("anything", 1, 1, 1).await.is_err());
 }
 
 #[tokio::test]

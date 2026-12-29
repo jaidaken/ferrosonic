@@ -100,16 +100,14 @@ impl App {
                 playlist_id,
                 song_id,
             };
-            if !app.send(add).await {
-                return;
-            }
-            // A move saves the whole pane as the playlist, so the pane must hold the new song.
-            let shown = app.client_state.read().await.playlists.loaded.as_ref() == Some(&id);
-            if shown {
-                if let Some(songs) = app.load_playlist(&id).await {
+            match app.client.request(add).await {
+                // A move saves the whole pane as the playlist, so the pane must hold the new song.
+                Ok(DaemonResponse::PlaylistSongs(songs)) => {
                     let mut cs = app.client_state.write().await;
                     cs.playlists.reconcile(&id, songs);
                 }
+                Ok(_) => {}
+                Err(e) => app.report_failure(&e).await,
             }
         })
         .await;

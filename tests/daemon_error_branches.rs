@@ -82,24 +82,22 @@ async fn toggle_star_propagates_subsonic_error() {
 
 #[tokio::test]
 #[serial]
-async fn load_album_songs_returns_empty_on_error() {
+async fn load_album_songs_reports_the_error() {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_error("getAlbum", 70, "missing")
         .await;
-    let songs = td.core.load_album_songs("alb-bad").await;
-    assert!(songs.is_empty());
+    assert!(td.core.load_album_songs("alb-bad").await.is_err());
 }
 
 #[tokio::test]
 #[serial]
-async fn load_playlist_songs_returns_empty_on_error() {
+async fn load_playlist_songs_reports_the_error() {
     let td = TestDaemon::new().await;
     td.fake_subsonic
         .expect_error("getPlaylist", 70, "missing")
         .await;
-    let songs = td.core.load_playlist_songs("p-bad").await;
-    assert!(songs.is_empty());
+    assert!(td.core.load_playlist_songs("p-bad").await.is_err());
 }
 
 #[tokio::test]
@@ -109,7 +107,7 @@ async fn load_artist_handles_error_gracefully() {
     td.fake_subsonic
         .expect_error("getArtist", 70, "missing")
         .await;
-    td.core.load_artist("a-bad").await;
+    assert!(td.core.load_artist("a-bad").await.is_err());
     let s = td.state.read().await;
     assert!(
         !s.library.albums_cache.contains_key("a-bad"),
@@ -120,11 +118,10 @@ async fn load_artist_handles_error_gracefully() {
 
 #[tokio::test]
 #[serial]
-async fn search_with_subsonic_error_returns_empty_result() {
+async fn search_reports_the_error() {
     let td = TestDaemon::new().await;
     td.fake_subsonic.expect_error("search3", 50, "boom").await;
-    let r = td.core.search("anything", 5, 5, 5).await;
-    assert!(r.artist.is_empty() && r.album.is_empty() && r.song.is_empty());
+    assert!(td.core.search("anything", 5, 5, 5).await.is_err());
 }
 
 #[tokio::test]

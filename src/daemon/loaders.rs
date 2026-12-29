@@ -6,14 +6,18 @@ use std::sync::Arc;
 use tracing::{debug, error};
 
 use crate::daemon::core::DaemonCore;
+use crate::error::Error;
 use crate::ipc::protocol::DaemonEvent;
 
 impl DaemonCore {
-    /// Fetch an album's songs into the cache; empty Vec on failure.
+    /// Fetch an album's songs into the cache. The caller reports a failure.
+    ///
+    /// # Errors
+    /// Returns an `Error` without a server, or if the server request fails.
     pub async fn load_album_songs(
         self: &Arc<Self>,
         album_id: &str,
-    ) -> Vec<crate::subsonic::models::Child> {
+    ) -> Result<Vec<crate::subsonic::models::Child>, Error> {
         // Serve cached songs so hovering rows in the tree does not re-hit the
         // network on every keystroke; the cache tracks star changes already.
         if let Some(songs) = self
@@ -24,11 +28,9 @@ impl DaemonCore {
             .album_songs_cache
             .get(album_id)
         {
-            return songs.clone();
+            return Ok(songs.clone());
         }
-        let Some((client, gen)) = self.client_and_generation().await else {
-            return Vec::new();
-        };
+        let (client, gen) = self.server().await?;
         match client.get_album(album_id).await {
             Ok((_album, songs)) => {
                 let cached = {
@@ -49,50 +51,45 @@ impl DaemonCore {
                 } else {
                     debug!("album {album_id} fetched across a library reset; not cached");
                 }
-                songs
+                Ok(songs)
             }
             Err(e) => {
                 error!("Failed to load album songs: {}", e);
-                self.emit(DaemonEvent::Notification {
-                    message: format!("Failed to load album: {e}"),
-                    is_error: true,
-                });
-                Vec::new()
+                Err(Error::Subsonic(e))
             }
         }
     }
 
-    /// Server-side search; empty results on failure or no server.
+    /// Server-side search.
+    ///
+    /// # Errors
+    /// Returns an `Error` without a server, or if the server request fails.
     pub async fn search(
         self: &Arc<Self>,
         query: &str,
         artist_count: u32,
         album_count: u32,
         song_count: u32,
-    ) -> crate::subsonic::models::SearchResult3 {
-        let Some(client) = self.subsonic.read().await.clone() else {
-            return crate::subsonic::models::SearchResult3::default();
-        };
-        match client
+    ) -> Result<crate::subsonic::models::SearchResult3, Error> {
+        let (client, _) = self.server().await?;
+        client
             .search3(query, artist_count, album_count, song_count)
             .await
-        {
-            Ok(r) => r,
-            Err(e) => {
+            .map_err(|e| {
                 error!("search3 failed: {}", e);
-                crate::subsonic::models::SearchResult3::default()
-            }
-        }
+                Error::Subsonic(e)
+            })
     }
 
-    /// Fetch a playlist's songs into the cache; empty Vec on failure.
+    /// Fetch a playlist's songs into the cache. The caller reports a failure.
+    ///
+    /// # Errors
+    /// Returns an `Error` without a server, or if the server request fails.
     pub async fn load_playlist_songs(
         self: &Arc<Self>,
         playlist_id: &str,
-    ) -> Vec<crate::subsonic::models::Child> {
-        let Some((client, gen)) = self.client_and_generation().await else {
-            return Vec::new();
-        };
+    ) -> Result<Vec<crate::subsonic::models::Child>, Error> {
+        let (client, gen) = self.server().await?;
         match client.get_playlist(playlist_id).await {
             Ok((_pl, songs)) => {
                 let cached = {
@@ -113,15 +110,11 @@ impl DaemonCore {
                 } else {
                     debug!("playlist {playlist_id} fetched across a library reset; not cached");
                 }
-                songs
+                Ok(songs)
             }
             Err(e) => {
                 error!("Failed to load playlist songs: {}", e);
-                self.emit(DaemonEvent::Notification {
-                    message: format!("Failed to load playlist: {e}"),
-                    is_error: true,
-                });
-                Vec::new()
+                Err(Error::Subsonic(e))
             }
         }
     }

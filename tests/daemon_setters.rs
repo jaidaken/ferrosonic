@@ -252,11 +252,11 @@ async fn broadcast_queue_changed_emits_event() -> R {
 
 #[tokio::test]
 #[serial]
-async fn load_artist_with_no_subsonic_does_not_crash() {
+async fn load_artist_the_server_does_not_know_fails() {
     let td = TestDaemon::new().await;
     {
         let mut s = td.state.write().await;
         s.config.base_url.clear();
     }
-    td.core.load_artist("unknown-artist").await;
+    assert!(td.core.load_artist("unknown-artist").await.is_err());
 }

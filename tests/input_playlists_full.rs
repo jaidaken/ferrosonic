@@ -232,7 +232,7 @@ async fn down_in_song_pane_past_max_stays() {
 
 #[tokio::test]
 #[serial]
-async fn enter_on_playlist_loads_songs_focus_one() {
+async fn enter_on_a_playlist_that_does_not_load_keeps_the_focus() {
     let mut fx = build_app().await;
     {
         let mut ds = fx.app.daemon_state.write().await;
@@ -244,7 +244,8 @@ async fn enter_on_playlist_loads_songs_focus_one() {
     }
     fx.app.handle_key(key(KeyCode::Enter)).await.unwrap();
     let cs = fx.app.client_state.read().await;
-    assert_eq!(cs.playlists.focus, 1);
+    assert_eq!(cs.playlists.focus, 0);
+    assert_eq!(cs.playlists.loaded, None);
 }
 
 #[tokio::test]

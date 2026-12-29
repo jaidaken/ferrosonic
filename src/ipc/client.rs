@@ -90,10 +90,12 @@ impl DaemonClient for InProcessClient {
             } => playlist_reply(core.playlist_reorder(&playlist_id, &song_ids).await),
             Q::ToggleStarSong(id) => done(core.toggle_star_song(&id).await),
             Q::SetSongRating { id, rating } => done(core.set_song_rating(&id, rating).await),
-            Q::LoadArtist(id) => self.handle_load_artist(&id).await,
-            Q::LoadAllAlbums => Ok(DaemonResponse::AllAlbums(core.load_all_albums().await)),
-            Q::LoadAlbum(id) => Ok(DaemonResponse::AlbumSongs(core.load_album_songs(&id).await)),
-            Q::LoadPlaylist(id) => playlist_reply(Ok(core.load_playlist_songs(&id).await)),
+            Q::LoadArtist(id) => Ok(DaemonResponse::ArtistAlbums(core.load_artist(&id).await?)),
+            Q::LoadAllAlbums => Ok(DaemonResponse::AllAlbums(core.load_all_albums().await?)),
+            Q::LoadAlbum(id) => Ok(DaemonResponse::AlbumSongs(
+                core.load_album_songs(&id).await?,
+            )),
+            Q::LoadPlaylist(id) => playlist_reply(core.load_playlist_songs(&id).await),
             Q::Search {
                 query: q,
                 artist_count,
@@ -101,7 +103,7 @@ impl DaemonClient for InProcessClient {
                 song_count,
             } => {
                 let found = core.search(&q, artist_count, album_count, song_count);
-                Ok(DaemonResponse::SearchResults(found.await))
+                Ok(DaemonResponse::SearchResults(found.await?))
             }
 
             Q::UpdateServerConfig {
@@ -304,14 +306,6 @@ impl InProcessClient {
             }
         }
         Ok(DaemonResponse::Ok)
-    }
-
-    async fn handle_load_artist(&self, id: &str) -> Result<DaemonResponse, IpcError> {
-        self.core
-            .load_artist(id)
-            .await
-            .map(DaemonResponse::ArtistAlbums)
-            .ok_or_else(|| IpcError::Daemon(format!("failed to load albums for artist {id}")))
     }
 
     async fn handle_fetch_cover_art(

@@ -242,7 +242,16 @@ impl DaemonCore {
                 return Ok(());
             }
         };
-        let songs = self.load_album_songs(&album.id).await;
+        let songs = match self.load_album_songs(&album.id).await {
+            Ok(songs) => songs,
+            Err(e) => {
+                self.emit(DaemonEvent::Notification {
+                    message: format!("Failed to load a random album: {e}"),
+                    is_error: true,
+                });
+                return Ok(());
+            }
+        };
         if songs.is_empty() {
             return Ok(());
         }
