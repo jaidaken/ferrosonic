@@ -315,19 +315,14 @@ async fn slash_opens_filter_in_album_list() {
 
 #[tokio::test]
 #[serial]
-async fn enter_in_album_list_plays_the_pane_songs() {
-    // 824 (delete Enter arm)
+async fn enter_in_album_list_loads_the_highlighted_album() {
+    // The pane can still hold another album; slow_server_keys.rs covers the play.
     let client = RecordingClient::new();
-    let app = album_list_app(client.clone(), vec![album("a0", "A")], Some(0)).await;
-    app.client_state.write().await.artists.songs =
-        vec![common::song("s0", "S0"), common::song("s1", "S1")];
-    let mut app = app;
+    let mut app = album_list_app(client.clone(), vec![album("a0", "A")], Some(0)).await;
+    app.client_state.write().await.artists.songs = vec![common::song("s0", "S0")];
     app.handle_key(key(KeyCode::Enter)).await.unwrap();
-    assert!(client
-        .requests()
-        .await
-        .iter()
-        .any(|r| matches!(r, DaemonRequest::EnqueueSongs { .. })));
+    let sent = client.requests().await;
+    assert!(matches!(&sent[..], [DaemonRequest::LoadAlbum(id)] if id == "a0"));
 }
 
 #[tokio::test]

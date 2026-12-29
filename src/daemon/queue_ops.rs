@@ -183,6 +183,7 @@ impl DaemonCore {
         let Some(client) = self.subsonic.read().await.clone() else {
             return Ok(());
         };
+        let turn = self.next_play();
         let songs = match client.get_random_songs().await {
             Ok(s) if !s.is_empty() => s,
             Ok(_) => return Ok(()),
@@ -201,6 +202,9 @@ impl DaemonCore {
         else {
             return Ok(());
         };
+        if !self.is_newest_play(turn) {
+            return Ok(());
+        }
         {
             let mut state = self.state.write().await;
             state.library.random_songs.clone_from(&songs);
@@ -221,6 +225,7 @@ impl DaemonCore {
         let Some(client) = self.subsonic.read().await.clone() else {
             return Ok(());
         };
+        let turn = self.next_play();
         let album = match client.get_album_list2("random", 1, 0).await {
             Ok(mut albums) if !albums.is_empty() => albums.swap_remove(0),
             Ok(_) => {
@@ -249,6 +254,9 @@ impl DaemonCore {
         else {
             return Ok(());
         };
+        if !self.is_newest_play(turn) {
+            return Ok(());
+        }
         self.emit(DaemonEvent::Notification {
             message: format!("Playing album: {} ({} songs)", album.name, songs.len()),
             is_error: false,

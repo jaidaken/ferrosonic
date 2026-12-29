@@ -1,647 +1,200 @@
-//! Library page input. `handle_library_key` routes the overlay/mode keys (filter, view-toggle, folder-cycle, album-list) to focused sub-handlers, then runs one cohesive match over the tree-of-mixed-items view.
+//! Library page input. A key becomes a `Step` while the state is locked; the
+//! step then does what needs the daemon.
 use crossterm::event::{self, KeyCode};
+use rand::seq::SliceRandom;
+use rand::thread_rng;
 use tracing::info;
 
-use crate::app::page_state::{AlbumSort, LibraryView};
+use crate::app::page_state::{AlbumSort, ArtistsState, LibraryView};
 use crate::error::Error;
+use crate::ipc::DaemonResponse;
+use crate::subsonic::models::{Album, Artist, Child};
+use crate::ui::pages::library::{build_tree_items, TreeItem};
 
 use super::keys::Action;
 use super::paging::{self, Jump};
 use super::{App, AppState, DaemonRequest, EnqueueMode, Page};
 
-use rand::seq::SliceRandom;
-use rand::thread_rng;
+/// What a library key or click leaves to do once the state locks are free.
+pub(super) enum Step {
+    Done,
+    /// A request the daemon answers at once.
+    Send(DaemonRequest),
+    /// A request that waits for the music server.
+    SendSlow(DaemonRequest),
+    /// Everything else waits for the music server too.
+    Load(Load),
+    LoadAlbumList(AlbumSort),
+    Search {
+        query: String,
+        gen: u64,
+    },
+}
+
+/// Work that starts with a load from the music server.
+pub(super) enum Load {
+    /// Show the album of a tree row in the song pane.
+    TreePane(Option<TreeItem>, u64),
+    /// Show the highlighted album of the flat list in the song pane.
+    AlbumPane,
+    /// Load an artist's albums, then expand the artist.
+    Expand(Artist),
+    /// Play an album and open it in the song pane.
+    PlayAlbum {
+        album: Album,
+        play: u64,
+        pane: u64,
+    },
+    ShuffleAlbum {
+        album: Album,
+        play: u64,
+    },
+    ShuffleArtist {
+        artist: Artist,
+        play: u64,
+    },
+    /// Queue every song of a tree row.
+    Queue {
+        item: TreeItem,
+        mode: EnqueueMode,
+    },
+}
 
 impl App {
-    // Cohesive tree/song key-match; the filter, view, folder, and album-list overlays already route out to sub-handlers. The remaining single match stays intact (splitting it adds per-arm allows, not clarity).
-    #[allow(clippy::too_many_lines)]
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn handle_library_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        use crate::ui::pages::library::{build_tree_items, TreeItem};
-
-        let ds = self.daemon_state.read().await;
-
-        let mut cs = self.client_state.write().await;
-
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
-
-        if state.client.artists.filter_active {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.handle_library_filter_key(key).await;
-        }
-
-        let act = state.client.keymap.page_action(Page::Library, &key);
-
-        // 'v' toggles the left pane between the artist tree and the flat album
-        // list; switching to the list loads it from the daemon on first use.
-        if act == Some(Action::ViewToggle) {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.handle_library_view_toggle().await;
-        }
-
-        // 'f' cycles the active library (music folder): All, then each folder.
-        if act == Some(Action::FolderCycle) {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.handle_library_folder_cycle().await;
-        }
-
-        // Album-list view, left pane: dedicated album navigation. Right-pane
-        // (focus == 1) song keys fall through to the shared match below.
-        if state.client.artists.view == LibraryView::AlbumList && state.client.artists.focus == 0 {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.handle_album_list_key(act).await;
-        }
-
-        if let Some(jump) = act.and_then(Action::jump) {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.jump_library_selection(jump).await;
-        }
-
-        match act {
-            Some(Action::Search) => {
-                state.client.artists.filter_active = true;
-                // Start collapsed so matched artists don't dump their whole
-                // catalog from stale tree expansion.
-                state.client.artists.expanded.clear();
-                state.client.artists.selected_index = Some(0);
-            }
-            Some(Action::ExitSearch) => {
-                state.client.artists.exit_search();
-            }
-            Some(Action::FocusNext) => {
-                state.client.artists.focus = (state.client.artists.focus + 1) % 2;
-            }
-            Some(Action::FocusLeft) => {
-                state.client.artists.focus = 0;
-            }
-            Some(Action::FocusRight) if !state.client.artists.songs.is_empty() => {
-                state.client.artists.focus = 1;
-                if state.client.artists.selected_song.is_none() {
-                    state.client.artists.selected_song = Some(0);
-                }
-            }
-            Some(Action::Up) => {
-                if state.client.artists.focus == 0 {
-                    let tree_items = build_tree_items(&state);
-                    let sel = step_tree_selection(
-                        &tree_items,
-                        state.client.artists.selected_index,
-                        false,
-                    );
-                    state.client.artists.selected_index = sel;
-                    let item = sel.and_then(|i| tree_items.get(i).cloned());
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    self.load_pane_for_tree_item(item).await;
-                    return Ok(());
-                } else if let Some(sel) = state.client.artists.selected_song {
-                    if sel > 0 {
-                        state.client.artists.selected_song = Some(sel - 1);
-                    }
-                } else if !state.client.artists.songs.is_empty() {
-                    state.client.artists.selected_song = Some(0);
-                }
-            }
-            Some(Action::Down) => {
-                if state.client.artists.focus == 0 {
-                    let tree_items = build_tree_items(&state);
-                    let sel =
-                        step_tree_selection(&tree_items, state.client.artists.selected_index, true);
-                    state.client.artists.selected_index = sel;
-                    let item = sel.and_then(|i| tree_items.get(i).cloned());
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    self.load_pane_for_tree_item(item).await;
-                    return Ok(());
-                }
-                let max = state.client.artists.songs.len().saturating_sub(1);
-                if let Some(sel) = state.client.artists.selected_song {
-                    if sel < max {
-                        state.client.artists.selected_song = Some(sel + 1);
-                    }
-                } else if !state.client.artists.songs.is_empty() {
-                    state.client.artists.selected_song = Some(0);
-                }
-            }
-            Some(Action::Shuffle) if state.client.artists.focus == 0 => {
-                let tree_items = build_tree_items(&state);
-                if let Some(idx) = state.client.artists.selected_index {
-                    if let Some(item) = tree_items.get(idx) {
-                        match item {
-                            TreeItem::Artist { artist, .. } => {
-                                let artist_id = artist.id.clone();
-                                let artist_name = artist.name.clone();
-
-                                let _ = state;
-                                drop(cs);
-                                drop(ds);
-
-                                let albums = self.load_artist_albums(&artist_id).await;
-                                if !albums.is_empty() {
-                                    let mut artists_songs: Vec<_> = Vec::new();
-                                    for album in albums {
-                                        let songs = self.load_album(&album.id).await;
-                                        artists_songs.extend(songs);
-                                    }
-
-                                    if artists_songs.is_empty() {
-                                        let ds = self.daemon_state.read().await;
-                                        let mut cs = self.client_state.write().await;
-                                        let state = AppState {
-                                            daemon: &ds,
-                                            client: &mut cs,
-                                        };
-                                        state.client.notify_error(format!(
-                                            "No songs found for {artist_name}",
-                                        ));
-                                        return Ok(());
-                                    }
-
-                                    artists_songs.shuffle(&mut thread_rng());
-
-                                    let song_count = artists_songs.len();
-                                    {
-                                        let ds = self.daemon_state.read().await;
-                                        let mut cs = self.client_state.write().await;
-                                        let state = AppState {
-                                            daemon: &ds,
-                                            client: &mut cs,
-                                        };
-                                        state.client.notify(format!(
-                                            "Shuffling {song_count} songs by {artist_name}"
-                                        ));
-                                    }
-
-                                    return self
-                                        .client
-                                        .request(DaemonRequest::EnqueueSongs {
-                                            songs: artists_songs,
-                                            mode: EnqueueMode::Replace { play_from: Some(0) },
-                                        })
-                                        .await
-                                        .map(|_| ())
-                                        .map_err(Error::from);
-                                }
-                            }
-                            TreeItem::Album { album } => {
-                                let album_id = album.id.clone();
-                                let album_name = album.name.clone();
-
-                                let _ = state;
-                                drop(cs);
-                                drop(ds);
-
-                                let songs = self.load_album(&album_id).await;
-                                if songs.is_empty() {
-                                    let ds = self.daemon_state.read().await;
-                                    let mut cs = self.client_state.write().await;
-                                    let state = AppState {
-                                        daemon: &ds,
-                                        client: &mut cs,
-                                    };
-                                    state.client.notify_error("Album has no songs");
-                                    return Ok(());
-                                }
-
-                                let mut shuffled_songs = songs;
-                                shuffled_songs.shuffle(&mut thread_rng());
-
-                                {
-                                    let ds = self.daemon_state.read().await;
-                                    let mut cs = self.client_state.write().await;
-                                    let state = AppState {
-                                        daemon: &ds,
-                                        client: &mut cs,
-                                    };
-                                    state.client.notify(format!("Shuffling {album_name}"));
-                                }
-
-                                return self
-                                    .client
-                                    .request(DaemonRequest::EnqueueSongs {
-                                        songs: shuffled_songs,
-                                        mode: EnqueueMode::Replace { play_from: Some(0) },
-                                    })
-                                    .await
-                                    .map(|_| ())
-                                    .map_err(Error::from);
-                            }
-                            TreeItem::Song { song } => {
-                                let song = song.clone();
-                                let title = song.title.clone();
-                                let _ = state;
-                                drop(cs);
-                                drop(ds);
-                                {
-                                    let ds = self.daemon_state.read().await;
-                                    let mut cs = self.client_state.write().await;
-                                    let state = AppState {
-                                        daemon: &ds,
-                                        client: &mut cs,
-                                    };
-                                    state.client.notify(format!("Playing: {title}"));
-                                }
-                                return self
-                                    .client
-                                    .request(DaemonRequest::EnqueueSongs {
-                                        songs: vec![song],
-                                        mode: EnqueueMode::Replace { play_from: Some(0) },
-                                    })
-                                    .await
-                                    .map(|_| ())
-                                    .map_err(Error::from);
-                            }
-                            TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => {}
-                        }
-                    }
-                }
-            }
-            Some(Action::Activate) => {
-                if state.client.artists.focus == 0 {
-                    let tree_items = build_tree_items(&state);
-                    if let Some(idx) = state.client.artists.selected_index {
-                        if let Some(item) = tree_items.get(idx) {
-                            match item {
-                                TreeItem::Artist {
-                                    artist, expanded, ..
-                                } => {
-                                    let artist_id = artist.id.clone();
-                                    let artist_name = artist.name.clone();
-                                    let was_expanded = *expanded;
-
-                                    if was_expanded {
-                                        state.client.artists.expanded.remove(&artist_id);
-                                    } else if !state
-                                        .daemon
-                                        .library
-                                        .albums_cache
-                                        .contains_key(&artist_id)
-                                    {
-                                        let _ = state;
-                                        drop(cs);
-                                        drop(ds);
-                                        if let Ok(crate::ipc::DaemonResponse::ArtistAlbums(_)) =
-                                            self.client
-                                                .request(DaemonRequest::LoadArtist(
-                                                    artist_id.clone(),
-                                                ))
-                                                .await
-                                        {
-                                            // Cache + AlbumsChanged event already emitted by daemon.
-                                            let ds = self.daemon_state.read().await;
-                                            let mut cs = self.client_state.write().await;
-                                            let state = AppState {
-                                                daemon: &ds,
-                                                client: &mut cs,
-                                            };
-                                            state.client.artists.expanded.insert(artist_id);
-                                            info!("Loaded albums for {}", artist_name);
-                                        } else {
-                                            let ds = self.daemon_state.read().await;
-                                            let mut cs = self.client_state.write().await;
-                                            let state = AppState {
-                                                daemon: &ds,
-                                                client: &mut cs,
-                                            };
-                                            state.client.notify_error("Failed to load artist");
-                                        }
-                                        return Ok(());
-                                    } else {
-                                        state.client.artists.expanded.insert(artist_id);
-                                    }
-                                }
-                                TreeItem::Album { album } => {
-                                    let album_id = album.id.clone();
-                                    let album_name = album.name.clone();
-                                    let _ = state;
-                                    drop(cs);
-                                    drop(ds);
-
-                                    let songs = self.load_album(&album_id).await;
-                                    if songs.is_empty() {
-                                        let ds = self.daemon_state.read().await;
-                                        let mut cs = self.client_state.write().await;
-                                        let state = AppState {
-                                            daemon: &ds,
-                                            client: &mut cs,
-                                        };
-                                        state.client.notify_error("Album has no songs");
-                                        return Ok(());
-                                    }
-
-                                    {
-                                        let ds = self.daemon_state.read().await;
-                                        let mut cs = self.client_state.write().await;
-                                        let state = AppState {
-                                            daemon: &ds,
-                                            client: &mut cs,
-                                        };
-                                        let count = songs.len();
-                                        state.client.artists.songs.clone_from(&songs);
-                                        state.client.artists.selected_song = Some(0);
-                                        state.client.artists.focus = 1;
-                                        state.client.notify(format!(
-                                            "Playing album: {album_name} ({count} songs)"
-                                        ));
-                                    }
-                                    self.send(DaemonRequest::EnqueueSongs {
-                                        songs,
-                                        mode: EnqueueMode::Replace { play_from: Some(0) },
-                                    })
-                                    .await;
-                                    return Ok(());
-                                }
-                                TreeItem::Song { song } => {
-                                    let song = song.clone();
-                                    let title = song.title.clone();
-                                    let _ = state;
-                                    drop(cs);
-                                    drop(ds);
-                                    {
-                                        let ds = self.daemon_state.read().await;
-                                        let mut cs = self.client_state.write().await;
-                                        let state = AppState {
-                                            daemon: &ds,
-                                            client: &mut cs,
-                                        };
-                                        state.client.notify(format!("Playing: {title}"));
-                                    }
-                                    self.send(DaemonRequest::EnqueueSongs {
-                                        songs: vec![song],
-                                        mode: EnqueueMode::Replace { play_from: Some(0) },
-                                    })
-                                    .await;
-                                    return Ok(());
-                                }
-                                TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => {}
-                            }
-                        }
-                    }
-                } else if let Some(idx) = state.client.artists.selected_song {
-                    if idx < state.client.artists.songs.len() {
-                        let songs = state.client.artists.songs.clone();
-                        if let Some(song) = songs.get(idx) {
-                            state.client.notify(format!("Playing: {}", song.title));
-                        }
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        self.send(DaemonRequest::EnqueueSongs {
-                            songs,
-                            mode: EnqueueMode::PlayPicked(idx),
-                        })
-                        .await;
-                        return Ok(());
-                    }
-                }
-            }
-            Some(Action::Back) if state.client.artists.focus == 1 => {
-                state.client.artists.focus = 0;
-            }
-            Some(Action::Enqueue) => {
-                if state.client.artists.focus == 1 {
-                    if let Some(idx) = state.client.artists.selected_song {
-                        if let Some(song) = state.client.artists.songs.get(idx).cloned() {
-                            let title = song.title.clone();
-                            state.client.notify(format!("Added to queue: {title}"));
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-                            self.send(DaemonRequest::EnqueueSongs {
-                                songs: vec![song],
-                                mode: EnqueueMode::Append,
-                            })
-                            .await;
-                        }
-                    }
-                } else if state.client.artists.focus == 0
-                    && !state.client.artists.filter.is_empty()
-                    && state.client.artists.search_results.is_some()
-                {
-                    let tree_items = build_tree_items(&state);
-                    if let Some(idx) = state.client.artists.selected_index {
-                        if let Some(item) = tree_items.get(idx).cloned() {
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-                            let songs = self.collect_songs_for(&item).await;
-                            if !songs.is_empty() {
-                                let count = songs.len();
-                                {
-                                    let ds = self.daemon_state.read().await;
-                                    let mut cs = self.client_state.write().await;
-                                    let state = AppState {
-                                        daemon: &ds,
-                                        client: &mut cs,
-                                    };
-                                    state.client.notify(format!("Added {count} songs to queue"));
-                                }
-                                self.send(DaemonRequest::EnqueueSongs {
-                                    songs,
-                                    mode: EnqueueMode::Append,
-                                })
-                                .await;
-                            }
-                            return Ok(());
-                        }
-                    }
-                } else if !state.client.artists.songs.is_empty() {
-                    let count = state.client.artists.songs.len();
-                    let songs = state.client.artists.songs.clone();
-                    state.client.notify(format!("Added {count} songs to queue"));
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    self.send(DaemonRequest::EnqueueSongs {
-                        songs,
-                        mode: EnqueueMode::Append,
-                    })
-                    .await;
-                }
-            }
-            Some(Action::PlayNext) => {
-                let cur_pos = state.daemon.queue_position;
-                if state.client.artists.focus == 1 {
-                    if let Some(idx) = state.client.artists.selected_song {
-                        if let Some(song) = state.client.artists.songs.get(idx).cloned() {
-                            let title = song.title.clone();
-                            state.client.notify(format!("Playing next: {title}"));
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-                            let mode =
-                                cur_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                            self.send(DaemonRequest::EnqueueSongs {
-                                songs: vec![song],
-                                mode,
-                            })
-                            .await;
-                        }
-                    }
-                } else if state.client.artists.focus == 0
-                    && !state.client.artists.filter.is_empty()
-                    && state.client.artists.search_results.is_some()
-                {
-                    let tree_items = build_tree_items(&state);
-                    if let Some(idx) = state.client.artists.selected_index {
-                        if let Some(item) = tree_items.get(idx).cloned() {
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-                            let songs = self.collect_songs_for(&item).await;
-                            if !songs.is_empty() {
-                                let count = songs.len();
-                                {
-                                    let ds = self.daemon_state.read().await;
-                                    let mut cs = self.client_state.write().await;
-                                    let state = AppState {
-                                        daemon: &ds,
-                                        client: &mut cs,
-                                    };
-                                    state.client.notify(format!("Playing {count} songs next"));
-                                }
-                                let mode =
-                                    cur_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                                self.send(DaemonRequest::EnqueueSongs { songs, mode }).await;
-                            }
-                            return Ok(());
-                        }
-                    }
-                } else if !state.client.artists.songs.is_empty() {
-                    let count = state.client.artists.songs.len();
-                    let songs = state.client.artists.songs.clone();
-                    state.client.notify(format!("Playing {count} songs next"));
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    let mode = cur_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                    self.send(DaemonRequest::EnqueueSongs { songs, mode }).await;
-                }
-            }
-            Some(Action::StarSelected) if state.client.artists.focus == 1 => {
-                let song_id = state
-                    .client
-                    .artists
-                    .selected_song
-                    .and_then(|idx| state.client.artists.songs.get(idx).map(|s| s.id.clone()));
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                if let Some(id) = song_id {
-                    self.send(DaemonRequest::ToggleStarSong(id)).await;
-                }
-                return Ok(());
-            }
-            Some(Action::AddToPlaylist) if state.client.artists.focus == 1 => {
-                let idx = state.client.artists.selected_song;
-                let song = idx.and_then(|i| state.client.artists.songs.get(i).cloned());
-                if let Some(song) = song {
-                    if state.daemon.library.playlists.is_empty() {
-                        state.client.notify("No playlists to add to");
-                    } else {
-                        state.client.open_playlist_picker(song);
-                    }
-                }
-            }
-            Some(Action::StarSelected)
-                if state.client.artists.focus == 0
-                    && !state.client.artists.filter.is_empty()
-                    && state.client.artists.search_results.is_some() =>
-            {
-                let tree_items = build_tree_items(&state);
-                let song_id = state
-                    .client
-                    .artists
-                    .selected_index
-                    .and_then(|idx| tree_items.get(idx))
-                    .and_then(|item| match item {
-                        TreeItem::Song { song } => Some(song.id.clone()),
-                        _ => None,
-                    });
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                if let Some(id) = song_id {
-                    self.send(DaemonRequest::ToggleStarSong(id)).await;
-                }
-                return Ok(());
-            }
-            _ => {}
-        }
-
+        let step = self.with_state(|s| library_step(s, &key)).await;
+        self.run_library_step(step).await;
         Ok(())
     }
 
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
-    async fn handle_library_filter_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
+    pub(super) async fn run_library_step(&self, step: Step) {
+        match step {
+            Step::Done => {}
+            Step::Send(req) => {
+                self.send(req).await;
+            }
+            Step::SendSlow(req) => self.send_slow(req).await,
+            Step::Load(load) => {
+                self.detach(|app| async move { app.run_load(load).await })
+                    .await;
+            }
+            Step::LoadAlbumList(sort) => self.spawn_album_list_load(sort),
+            Step::Search { query, gen } => self.spawn_search(query, gen),
+        }
+    }
+
+    async fn run_load(self, load: Load) {
+        match load {
+            Load::TreePane(item, turn) => self.load_pane_for_tree_item(item, turn).await,
+            Load::AlbumPane => self.load_selected_album_into_pane().await,
+            Load::Expand(artist) => self.load_and_expand(artist).await,
+            Load::PlayAlbum { album, play, pane } => self.play_album(album, play, pane).await,
+            Load::ShuffleAlbum { album, play } => {
+                let Some(songs) = self.album_to_play(&album.id).await else {
+                    return;
+                };
+                let done = format!("Shuffling {}", album.name);
+                self.play_shuffled(songs, done, play).await;
+            }
+            Load::ShuffleArtist { artist, play } => {
+                let Some(songs) = self.load_artist_songs(&artist.id).await else {
+                    return;
+                };
+                if songs.is_empty() {
+                    let msg = format!("No songs found for {}", artist.name);
+                    self.client_state.write().await.notify_error(msg);
+                    return;
+                }
+                let done = format!("Shuffling {} songs by {}", songs.len(), artist.name);
+                self.play_shuffled(songs, done, play).await;
+            }
+            Load::Queue { item, mode } => {
+                let songs = self.load_songs_of(item).await.unwrap_or_default();
+                if songs.is_empty() {
+                    return;
+                }
+                let msg = queued_message(songs.len(), &mode);
+                self.client_state.write().await.notify(msg);
+                self.send(DaemonRequest::EnqueueSongs { songs, mode }).await;
+            }
+        }
+    }
+
+    async fn load_and_expand(&self, artist: Artist) {
+        let reply = self
+            .client
+            .request(DaemonRequest::LoadArtist(artist.id.clone()))
+            .await;
+        self.with_client(|client| {
+            if matches!(reply, Ok(DaemonResponse::ArtistAlbums(_))) {
+                // Cache + AlbumsChanged event already emitted by daemon.
+                client.artists.expanded.insert(artist.id);
+                info!("Loaded albums for {}", artist.name);
+            } else {
+                client.notify_error("Failed to load artist");
+            }
+        })
+        .await;
+    }
+
+    /// Songs of an album that is about to play. `None` when there are none; the user is told why.
+    async fn album_to_play(&self, album_id: &str) -> Option<Vec<Child>> {
+        let songs = self.load_album(album_id).await?;
+        if songs.is_empty() {
+            self.with_client(|client| client.notify_error("Album has no songs"))
+                .await;
+            return None;
+        }
+        Some(songs)
+    }
+
+    async fn play_album(&self, album: Album, play: u64, pane: u64) {
+        let Some(songs) = self.album_to_play(&album.id).await else {
+            return;
         };
-        let mut scope_or_query_changed = false;
-        match key.code {
-            KeyCode::Esc => {
-                state.client.artists.filter_active = false;
-                state.client.artists.filter.clear();
-                state.client.artists.search_results = None;
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                return Ok(());
-            }
-            KeyCode::Enter => {
-                state.client.artists.filter_active = false;
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                return Ok(());
-            }
-            KeyCode::Backspace => {
-                state.client.artists.filter.pop();
-                scope_or_query_changed = true;
-            }
-            KeyCode::Char(c) => {
-                state.client.artists.filter.push(c);
-                scope_or_query_changed = true;
-            }
-            _ => {}
+        let newest = self
+            .with_client(|client| {
+                if client.play_turn != play {
+                    return false;
+                }
+                if client.artists.show(songs.clone(), pane) {
+                    client.artists.focus = 1;
+                }
+                let count = songs.len();
+                client.notify(format!("Playing album: {} ({count} songs)", album.name));
+                true
+            })
+            .await;
+        if newest {
+            self.replace_queue(songs).await;
         }
-        if !scope_or_query_changed {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return Ok(());
+    }
+
+    async fn play_shuffled(&self, mut songs: Vec<Child>, message: String, play: u64) {
+        songs.shuffle(&mut thread_rng());
+        let newest = self
+            .with_client(|client| {
+                let newest = client.play_turn == play;
+                if newest {
+                    client.notify(message);
+                }
+                newest
+            })
+            .await;
+        if newest {
+            self.replace_queue(songs).await;
         }
-        state.client.artists.search_gen = state.client.artists.search_gen.wrapping_add(1);
-        let gen = state.client.artists.search_gen;
-        let query = state.client.artists.filter.clone();
-        let _ = state;
-        drop(cs);
-        drop(ds);
-        if query.is_empty() {
-            let mut cs = self.client_state.write().await;
-            cs.artists.search_results = None;
-            return Ok(());
-        }
+    }
+
+    async fn replace_queue(&self, songs: Vec<Child>) {
+        self.send(DaemonRequest::EnqueueSongs {
+            songs,
+            mode: EnqueueMode::Replace { play_from: Some(0) },
+        })
+        .await;
+    }
+
+    fn spawn_search(&self, query: String, gen: u64) {
         let client = self.client.clone();
         let client_state = self.client_state.clone();
         tokio::spawn(async move {
@@ -653,7 +206,7 @@ impl App {
                     song_count: 200,
                 })
                 .await;
-            if let Ok(crate::ipc::DaemonResponse::SearchResults(r)) = resp {
+            if let Ok(DaemonResponse::SearchResults(r)) = resp {
                 let mut cs = client_state.write().await;
                 // Stale: user typed again since this request was issued.
                 if cs.artists.search_gen == gen {
@@ -661,316 +214,453 @@ impl App {
                 }
             }
         });
-        Ok(())
     }
 
-    async fn handle_library_view_toggle(&self) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
-        let to_album = state.client.artists.view == LibraryView::ArtistTree;
-        state.client.artists.view = if to_album {
-            LibraryView::AlbumList
-        } else {
-            LibraryView::ArtistTree
-        };
-        let need_load = to_album && state.client.artists.albums.is_empty();
-        let sort = state.client.artists.album_sort;
-        let _ = state;
-        drop(cs);
-        drop(ds);
-        if need_load {
-            // Fetch off the input path so a large library doesn't freeze the UI.
-            let client = self.client.clone();
-            let client_state = self.client_state.clone();
-            tokio::spawn(async move {
-                let albums = match client.request(DaemonRequest::LoadAllAlbums).await {
-                    Ok(crate::ipc::DaemonResponse::AllAlbums(a)) => a,
-                    _ => Vec::new(),
-                };
-                let first_id = {
-                    let mut cs = client_state.write().await;
-                    cs.artists.albums = albums;
-                    sort_albums(&mut cs.artists.albums, sort);
-                    cs.artists.album_selected = (!cs.artists.albums.is_empty()).then_some(0);
-                    cs.artists.album_scroll_offset = 0;
-                    cs.artists.albums.first().map(|a| a.id.clone())
-                };
-                if let Some(id) = first_id {
-                    if let Ok(crate::ipc::DaemonResponse::AlbumSongs(songs)) =
-                        client.request(DaemonRequest::LoadAlbum(id)).await
-                    {
-                        let mut cs = client_state.write().await;
-                        cs.artists.selected_song = (!songs.is_empty()).then_some(0);
-                        cs.artists.songs = songs;
-                    }
-                }
-            });
-        }
-        Ok(())
-    }
-
-    async fn handle_library_folder_cycle(&self) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
-        let folders = &state.daemon.library.music_folders;
-        if folders.is_empty() {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return Ok(());
-        }
-        let options: Vec<Option<i64>> = std::iter::once(None)
-            .chain(folders.iter().map(|f| Some(f.id)))
-            .collect();
-        let cur = state.daemon.config.music_folder_id;
-        let idx = options.iter().position(|o| *o == cur).unwrap_or(0);
-        let next = options[(idx + 1) % options.len()];
-        // Label fallback; explicit None=>"All" reads clearer than map_or_else here.
-        #[allow(clippy::option_if_let_else)]
-        let label = match next {
-            None => "All".to_string(),
-            Some(id) => folders
-                .iter()
-                .find(|f| f.id == id)
-                .map_or_else(String::new, |f| f.name.clone()),
-        };
-        state.client.notify(format!("Library: {label}"));
-        let _ = state;
-        drop(cs);
-        drop(ds);
-        self.send(DaemonRequest::SetMusicFolder(next)).await;
-        Ok(())
-    }
-
-    /// Key handling for the flat album list (left pane, focus == 0).
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
-    async fn handle_album_list_key(&self, act: Option<Action>) -> Result<(), Error> {
-        if let Some(jump) = act.and_then(Action::jump) {
-            return self.jump_library_selection(jump).await;
-        }
-
-        match act {
-            Some(Action::Sort) => {
-                {
-                    let mut cs = self.client_state.write().await;
-                    let next = cs.artists.album_sort.next();
-                    cs.artists.album_sort = next;
-                    sort_albums(&mut cs.artists.albums, next);
-                    cs.artists.album_selected = (!cs.artists.albums.is_empty()).then_some(0);
-                    cs.artists.album_scroll_offset = 0;
-                    let label = next.label();
-                    cs.notify(format!("Sort: {label}"));
-                }
-                self.load_selected_album_into_pane().await;
+    /// Fetch off the input path so a large library doesn't freeze the UI.
+    fn spawn_album_list_load(&self, sort: AlbumSort) {
+        let client = self.client.clone();
+        let client_state = self.client_state.clone();
+        tokio::spawn(async move {
+            let albums = match client.request(DaemonRequest::LoadAllAlbums).await {
+                Ok(DaemonResponse::AllAlbums(a)) => a,
+                _ => Vec::new(),
+            };
+            let first = client_state.write().await.artists.list_albums(albums, sort);
+            let Some((id, turn)) = first else { return };
+            if let Ok(DaemonResponse::AlbumSongs(songs)) =
+                client.request(DaemonRequest::LoadAlbum(id)).await
+            {
+                client_state.write().await.artists.show(songs, turn);
             }
-            Some(Action::Up) => {
-                {
-                    let mut cs = self.client_state.write().await;
-                    if let Some(sel) = cs.artists.album_selected {
-                        if sel > 0 {
-                            cs.artists.album_selected = Some(sel - 1);
-                        }
-                    } else if !cs.artists.albums.is_empty() {
-                        cs.artists.album_selected = Some(0);
-                    }
-                }
-                self.load_selected_album_into_pane().await;
-            }
-            Some(Action::Down) => {
-                {
-                    let mut cs = self.client_state.write().await;
-                    let max = cs.artists.albums.len().saturating_sub(1);
-                    if let Some(sel) = cs.artists.album_selected {
-                        if sel < max {
-                            cs.artists.album_selected = Some(sel + 1);
-                        }
-                    } else if !cs.artists.albums.is_empty() {
-                        cs.artists.album_selected = Some(0);
-                    }
-                }
-                self.load_selected_album_into_pane().await;
-            }
-            Some(Action::Activate) => {
-                let songs = {
-                    let mut cs = self.client_state.write().await;
-                    let songs = cs.artists.songs.clone();
-                    if songs.is_empty() {
-                        return Ok(());
-                    }
-                    cs.artists.focus = 1;
-                    cs.artists.selected_song = Some(0);
-                    let name = cs
-                        .artists
-                        .album_selected
-                        .and_then(|i| cs.artists.albums.get(i))
-                        .map_or_else(String::new, |a| a.name.clone());
-                    cs.notify(format!("Playing album: {} ({} songs)", name, songs.len()));
-                    songs
-                };
-                self.send(DaemonRequest::EnqueueSongs {
-                    songs,
-                    mode: EnqueueMode::Replace { play_from: Some(0) },
-                })
-                .await;
-            }
-            Some(Action::FocusNext | Action::FocusRight) => {
-                let mut cs = self.client_state.write().await;
-                if !cs.artists.songs.is_empty() {
-                    cs.artists.focus = 1;
-                    if cs.artists.selected_song.is_none() {
-                        cs.artists.selected_song = Some(0);
-                    }
-                }
-            }
-            Some(Action::Search) => {
-                self.client_state.write().await.artists.filter_active = true;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Page Up / Page Down / Home / End on the focused library pane: song list, album list or tree.
-    async fn jump_library_selection(&self, jump: Jump) -> Result<(), Error> {
-        use crate::ui::pages::library::build_tree_items;
-
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
-        let content = state.client.layout.content;
-        if state.client.artists.focus == 1 {
-            let height = paging::pane_rows(state.client.layout.content_right.unwrap_or(content));
-            state.client.artists.selected_song = paging::jump_index(
-                state.client.artists.selected_song,
-                state.client.artists.songs.len(),
-                height,
-                jump,
-            );
-            return Ok(());
-        }
-        let height = paging::pane_rows(state.client.layout.content_left.unwrap_or(content));
-        if state.client.artists.view == LibraryView::AlbumList {
-            state.client.artists.album_selected = paging::jump_index(
-                state.client.artists.album_selected,
-                state.client.artists.albums.len(),
-                height,
-                jump,
-            );
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            self.load_selected_album_into_pane().await;
-            return Ok(());
-        }
-        let tree_items = build_tree_items(&state);
-        let current = state.client.artists.selected_index;
-        let target = paging::jump_index(current, tree_items.len(), height, jump)
-            .and_then(|t| {
-                paging::settle(t, tree_items.len(), jump.forward(), |i| {
-                    is_selectable(&tree_items[i])
-                })
-            })
-            .or(current);
-        state.client.artists.selected_index = target;
-        let item = target.and_then(|i| tree_items.get(i).cloned());
-        let _ = state;
-        drop(cs);
-        drop(ds);
-        self.load_pane_for_tree_item(item).await;
-        Ok(())
+        });
     }
 
     /// Update the right pane to follow the highlighted tree row (focus stays on
     /// the tree). An album row shows its tracks; a song row shows that song's
     /// album with the song itself pre-selected so Right lands on it; anything
     /// else shows the playing queue.
-    async fn load_pane_for_tree_item(&self, item: Option<crate::ui::pages::library::TreeItem>) {
-        use crate::ui::pages::library::TreeItem;
+    async fn load_pane_for_tree_item(&self, item: Option<TreeItem>, turn: u64) {
         match item {
             Some(TreeItem::Album { album }) => {
-                let songs = self.load_album(&album.id).await;
+                let songs = self.load_album(&album.id).await.unwrap_or_default();
                 if !songs.is_empty() {
-                    let mut cs = self.client_state.write().await;
-                    cs.artists.songs = songs;
-                    cs.artists.selected_song = Some(0);
+                    self.client_state.write().await.artists.show(songs, turn);
                 }
             }
             Some(TreeItem::Song { song }) => {
                 let album_songs = match song.parent.as_deref() {
-                    Some(album_id) => self.load_album(album_id).await,
+                    Some(album_id) => self.load_album(album_id).await.unwrap_or_default(),
                     None => Vec::new(),
                 };
-                let mut cs = self.client_state.write().await;
-                if let Some(idx) = album_songs.iter().position(|s| s.id == song.id) {
-                    cs.artists.songs = album_songs;
-                    cs.artists.selected_song = Some(idx);
+                let at = album_songs.iter().position(|s| s.id == song.id);
+                let songs = if at.is_some() {
+                    album_songs
                 } else {
-                    cs.artists.songs = vec![song];
-                    cs.artists.selected_song = Some(0);
-                }
+                    vec![*song]
+                };
+                self.with_client(|client| {
+                    if client.artists.show(songs, turn) {
+                        client.artists.selected_song = at.or(Some(0));
+                    }
+                })
+                .await;
             }
             _ => {
-                let ds = self.daemon_state.read().await;
-                let mut cs = self.client_state.write().await;
-                cs.artists.songs.clone_from(&ds.queue);
-                cs.artists.selected_song = ds.queue_position;
+                self.with_state(|s| {
+                    if s.client.artists.show(s.daemon.queue.clone(), turn) {
+                        s.client.artists.selected_song = s.daemon.queue_position;
+                    }
+                })
+                .await;
             }
         }
     }
 
     /// Load the currently-selected album's songs into the right pane so it
     /// follows the album-list cursor (focus stays on the list).
-    pub(super) async fn load_selected_album_into_pane(&self) {
-        let id = {
-            let cs = self.client_state.read().await;
-            cs.artists
-                .album_selected
-                .and_then(|i| cs.artists.albums.get(i))
-                .map(|a| a.id.clone())
-        };
-        if let Some(id) = id {
-            let songs = self.load_album(&id).await;
-            let mut cs = self.client_state.write().await;
-            cs.artists.selected_song = (!songs.is_empty()).then_some(0);
-            cs.artists.songs = songs;
+    async fn load_selected_album_into_pane(&self) {
+        let wanted = self
+            .with_client(|client| {
+                let a = &mut client.artists;
+                let id = selected_album(a).map(|album| album.id.clone());
+                id.map(|id| (id, a.next_pane()))
+            })
+            .await;
+        if let Some((id, turn)) = wanted {
+            let songs = self.load_album(&id).await.unwrap_or_default();
+            self.client_state.write().await.artists.show(songs, turn);
         }
     }
 
-    async fn collect_songs_for(
-        &self,
-        item: &crate::ui::pages::library::TreeItem,
-    ) -> Vec<crate::subsonic::models::Child> {
-        use crate::ui::pages::library::TreeItem;
+    /// Every song of an artist; `None` when a load failed.
+    async fn load_artist_songs(&self, artist_id: &str) -> Option<Vec<Child>> {
+        let mut all = Vec::new();
+        for album in self.load_artist_albums(artist_id).await? {
+            all.extend(self.load_album(&album.id).await?);
+        }
+        Some(all)
+    }
+
+    async fn load_songs_of(&self, item: TreeItem) -> Option<Vec<Child>> {
         match item {
-            TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => Vec::new(),
-            TreeItem::Song { song } => vec![song.clone()],
+            TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => None,
+            TreeItem::Song { song } => Some(vec![*song]),
             TreeItem::Album { album } => self.load_album(&album.id).await,
-            TreeItem::Artist { artist, .. } => {
-                let albums = self.load_artist_albums(&artist.id).await;
-                let mut all = Vec::new();
-                for album in albums {
-                    all.extend(self.load_album(&album.id).await);
-                }
-                all
-            }
+            TreeItem::Artist { artist, .. } => self.load_artist_songs(&artist.id).await,
         }
     }
 }
 
+impl ArtistsState {
+    /// Fill the song pane, unless a newer change came first. Returns whether it did.
+    fn show(&mut self, songs: Vec<Child>, turn: u64) -> bool {
+        if self.pane_turn != turn {
+            return false;
+        }
+        self.selected_song = (!songs.is_empty()).then_some(0);
+        self.songs = songs;
+        true
+    }
+
+    /// Fill the flat album list. Returns its first album and the pane change that shows it.
+    fn list_albums(&mut self, albums: Vec<Album>, sort: AlbumSort) -> Option<(String, u64)> {
+        self.albums = albums;
+        select_first_album(self, sort);
+        let id = self.albums.first()?.id.clone();
+        Some((id, self.next_pane()))
+    }
+
+    /// Whether the tree shows search results.
+    const fn searching(&self) -> bool {
+        !self.filter.is_empty() && self.search_results.is_some()
+    }
+
+    fn focus_songs(&mut self) {
+        if !self.songs.is_empty() {
+            self.focus = 1;
+            self.selected_song = self.selected_song.or(Some(0));
+        }
+    }
+}
+
+fn library_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Step {
+    if state.client.artists.filter_active {
+        return filter_step(&mut state.client.artists, key.code);
+    }
+    let Some(act) = state.client.keymap.page_action(Page::Library, key) else {
+        return Step::Done;
+    };
+    if let Some(jump) = act.jump() {
+        return jump_step(state, jump);
+    }
+    let a = &mut state.client.artists;
+    let in_songs = a.focus == 1;
+    match act {
+        Action::ViewToggle => return toggle_view(a),
+        Action::FolderCycle => return cycle_folder(state),
+        // Album-list view, left pane: dedicated album navigation.
+        _ if a.view == LibraryView::AlbumList && !in_songs => return album_list_step(state, act),
+        Action::Search => {
+            a.filter_active = true;
+            // Start collapsed so matched artists don't dump their whole
+            // catalog from stale tree expansion.
+            a.expanded.clear();
+            a.selected_index = Some(0);
+        }
+        Action::ExitSearch => a.exit_search(),
+        Action::FocusNext => a.focus = (a.focus + 1) % 2,
+        Action::FocusLeft => a.focus = 0,
+        Action::FocusRight => a.focus_songs(),
+        _ if in_songs => return song_pane_step(state, act),
+        _ => return tree_step(state, act),
+    }
+    Step::Done
+}
+
+fn filter_step(a: &mut ArtistsState, code: KeyCode) -> Step {
+    match code {
+        KeyCode::Esc => {
+            a.filter_active = false;
+            a.filter.clear();
+        }
+        KeyCode::Enter => {
+            a.filter_active = false;
+            return Step::Done;
+        }
+        KeyCode::Backspace => {
+            a.filter.pop();
+        }
+        KeyCode::Char(c) => a.filter.push(c),
+        _ => return Step::Done,
+    }
+    // Bumped for an emptied box too, so an answer on its way cannot fill it again.
+    a.search_gen = a.search_gen.wrapping_add(1);
+    if a.filter.is_empty() {
+        a.search_results = None;
+        return Step::Done;
+    }
+    Step::Search {
+        query: a.filter.clone(),
+        gen: a.search_gen,
+    }
+}
+
+/// Switch the left pane between the artist tree and the flat album list, which
+/// is loaded on first use.
+const fn toggle_view(a: &mut ArtistsState) -> Step {
+    if matches!(a.view, LibraryView::AlbumList) {
+        a.view = LibraryView::ArtistTree;
+        return Step::Done;
+    }
+    a.view = LibraryView::AlbumList;
+    if a.albums.is_empty() {
+        Step::LoadAlbumList(a.album_sort)
+    } else {
+        Step::Done
+    }
+}
+
+/// Cycle the active library (music folder): All, then each folder.
+fn cycle_folder(state: &mut AppState<'_>) -> Step {
+    let folders = &state.daemon.library.music_folders;
+    if folders.is_empty() {
+        return Step::Done;
+    }
+    let next = state.daemon.config.music_folder_id.map_or(0, |cur| {
+        folders
+            .iter()
+            .position(|f| f.id == cur)
+            .map_or(0, |at| at + 1)
+    });
+    let folder = folders.get(next);
+    let label = folder.map_or("All", |f| f.name.as_str());
+    state.client.notify(format!("Library: {label}"));
+    Step::SendSlow(DaemonRequest::SetMusicFolder(folder.map(|f| f.id)))
+}
+
+/// Page Up / Page Down / Home / End on the focused library pane: song list, album list or tree.
+fn jump_step(state: &mut AppState<'_>, jump: Jump) -> Step {
+    let layout = &state.client.layout;
+    let pane = if state.client.artists.focus == 1 {
+        layout.content_right
+    } else {
+        layout.content_left
+    };
+    let height = paging::pane_rows(pane.unwrap_or(layout.content));
+    let a = &mut state.client.artists;
+    if a.focus == 1 {
+        a.selected_song = paging::jump_index(a.selected_song, a.songs.len(), height, jump);
+        return Step::Done;
+    }
+    if a.view == LibraryView::AlbumList {
+        a.album_selected = paging::jump_index(a.album_selected, a.albums.len(), height, jump);
+        return Step::Load(Load::AlbumPane);
+    }
+    let items = build_tree_items(state);
+    let current = state.client.artists.selected_index;
+    let target = paging::jump_index(current, items.len(), height, jump)
+        .and_then(|t| paging::settle(t, items.len(), jump.forward(), |i| is_selectable(&items[i])))
+        .or(current);
+    select_tree_row(state, &items, target)
+}
+
+/// Highlight a tree row and let the song pane follow it.
+fn select_tree_row(state: &mut AppState<'_>, items: &[TreeItem], row: Option<usize>) -> Step {
+    let a = &mut state.client.artists;
+    a.selected_index = row;
+    let item = row.and_then(|i| items.get(i).cloned());
+    Step::Load(Load::TreePane(item, a.next_pane()))
+}
+
+fn selected_album(a: &ArtistsState) -> Option<&Album> {
+    a.album_selected.and_then(|i| a.albums.get(i))
+}
+
+fn select_first_album(a: &mut ArtistsState, sort: AlbumSort) {
+    sort_albums(&mut a.albums, sort);
+    a.album_selected = (!a.albums.is_empty()).then_some(0);
+    a.album_scroll_offset = 0;
+}
+
+/// A key on the flat album list (left pane).
+fn album_list_step(state: &mut AppState<'_>, act: Action) -> Step {
+    let a = &mut state.client.artists;
+    match act {
+        Action::Sort => {
+            a.album_sort = a.album_sort.next();
+            select_first_album(a, a.album_sort);
+            let label = a.album_sort.label();
+            state.client.notify(format!("Sort: {label}"));
+            Step::Load(Load::AlbumPane)
+        }
+        Action::Up | Action::Down => {
+            let down = act == Action::Down;
+            a.album_selected = paging::step_index(a.album_selected, a.albums.len(), down);
+            Step::Load(Load::AlbumPane)
+        }
+        Action::Activate => {
+            let Some(album) = selected_album(a).cloned() else {
+                return Step::Done;
+            };
+            play_album_step(state, album)
+        }
+        Action::FocusNext | Action::FocusRight => {
+            a.focus_songs();
+            Step::Done
+        }
+        Action::Search => {
+            a.filter_active = true;
+            Step::Done
+        }
+        _ => Step::Done,
+    }
+}
+
+pub(super) const fn play_album_step(state: &mut AppState<'_>, album: Album) -> Step {
+    let play = state.client.next_play();
+    let pane = state.client.artists.next_pane();
+    Step::Load(Load::PlayAlbum { album, play, pane })
+}
+
+/// Play the song pane from row `at`.
+pub(super) fn play_pane_step(state: &mut AppState<'_>, at: usize) -> Step {
+    let songs = state.client.artists.songs.clone();
+    let Some(song) = songs.get(at) else {
+        return Step::Done;
+    };
+    state.client.notify(format!("Playing: {}", song.title));
+    Step::Send(state.play(songs, EnqueueMode::PlayPicked(at)))
+}
+
+/// A key on the song pane (right).
+fn song_pane_step(state: &mut AppState<'_>, act: Action) -> Step {
+    let a = &mut state.client.artists;
+    match act {
+        Action::Up | Action::Down => {
+            let down = act == Action::Down;
+            a.selected_song = paging::step_index(a.selected_song, a.songs.len(), down);
+        }
+        Action::Back => a.focus = 0,
+        Action::Activate => {
+            if let Some(at) = a.selected_song {
+                return play_pane_step(state, at);
+            }
+        }
+        Action::Enqueue | Action::PlayNext => {
+            let Some(song) = state.highlighted_song() else {
+                return Step::Done;
+            };
+            return queue_song_step(state, song, act);
+        }
+        Action::StarSelected => {
+            return state.star_request().map_or(Step::Done, Step::SendSlow);
+        }
+        Action::AddToPlaylist => state.offer_playlists(),
+        _ => {}
+    }
+    Step::Done
+}
+
+fn queue_song_step(state: &mut AppState<'_>, song: Child, act: Action) -> Step {
+    let (label, mode) = if act == Action::PlayNext {
+        ("Playing next", state.play_next_mode())
+    } else {
+        ("Added to queue", EnqueueMode::Append)
+    };
+    state.client.notify(format!("{label}: {}", song.title));
+    Step::Send(DaemonRequest::EnqueueSongs {
+        songs: vec![song],
+        mode,
+    })
+}
+
+fn queued_message(count: usize, mode: &EnqueueMode) -> String {
+    if matches!(mode, EnqueueMode::InsertAfter(_)) {
+        format!("Playing {count} songs next")
+    } else {
+        format!("Added {count} songs to queue")
+    }
+}
+
+/// A key on the artist tree (left pane).
+fn tree_step(state: &mut AppState<'_>, act: Action) -> Step {
+    let items = build_tree_items(state);
+    let row = state.client.artists.selected_index;
+    let item = row.and_then(|i| items.get(i));
+    match act {
+        Action::Up | Action::Down => {
+            let to = step_tree_selection(&items, row, act == Action::Down);
+            select_tree_row(state, &items, to)
+        }
+        Action::Shuffle => item.map_or(Step::Done, |item| shuffle_step(state, item)),
+        Action::Activate => item.map_or(Step::Done, |item| activate_step(state, item)),
+        Action::Enqueue | Action::PlayNext => {
+            let mode = if act == Action::PlayNext {
+                state.play_next_mode()
+            } else {
+                EnqueueMode::Append
+            };
+            if state.client.artists.searching() {
+                return item
+                    .cloned()
+                    .map_or(Step::Done, |item| Step::Load(Load::Queue { item, mode }));
+            }
+            let songs = state.client.artists.songs.clone();
+            if songs.is_empty() {
+                return Step::Done;
+            }
+            state.client.notify(queued_message(songs.len(), &mode));
+            Step::Send(DaemonRequest::EnqueueSongs { songs, mode })
+        }
+        Action::StarSelected => state.star_request().map_or(Step::Done, Step::SendSlow),
+        _ => Step::Done,
+    }
+}
+
+fn shuffle_step(state: &mut AppState<'_>, item: &TreeItem) -> Step {
+    match item {
+        TreeItem::Artist { artist, .. } => Step::Load(Load::ShuffleArtist {
+            artist: artist.clone(),
+            play: state.client.next_play(),
+        }),
+        TreeItem::Album { album } => Step::Load(Load::ShuffleAlbum {
+            album: album.clone(),
+            play: state.client.next_play(),
+        }),
+        TreeItem::Song { .. } | TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => {
+            activate_step(state, item)
+        }
+    }
+}
+
+/// Enter or a double click on a tree row: open an artist, play an album or a song.
+pub(super) fn activate_step(state: &mut AppState<'_>, item: &TreeItem) -> Step {
+    match item {
+        TreeItem::Artist {
+            artist, expanded, ..
+        } => {
+            let open = &mut state.client.artists.expanded;
+            if *expanded {
+                open.remove(&artist.id);
+            } else if state.daemon.library.albums_cache.contains_key(&artist.id) {
+                open.insert(artist.id.clone());
+            } else {
+                return Step::Load(Load::Expand(artist.clone()));
+            }
+            Step::Done
+        }
+        TreeItem::Album { album } => play_album_step(state, album.clone()),
+        TreeItem::Song { song } => {
+            state.client.notify(format!("Playing: {}", song.title));
+            let songs = vec![(**song).clone()];
+            Step::Send(state.play(songs, EnqueueMode::Replace { play_from: Some(0) }))
+        }
+        TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. } => Step::Done,
+    }
+}
+
 /// Sort the flat album list in place by the chosen order.
-pub(super) fn sort_albums(albums: &mut [crate::subsonic::models::Album], sort: AlbumSort) {
+pub(super) fn sort_albums(albums: &mut [Album], sort: AlbumSort) {
     match sort {
         AlbumSort::Name => {
             albums.sort_by_key(|a| album_sort_key(&a.name));
@@ -988,8 +678,7 @@ fn album_sort_key(name: &str) -> String {
 }
 
 /// False for the `ArtistLabel` / `AlbumLabel` headers the selection skips.
-const fn is_selectable(item: &crate::ui::pages::library::TreeItem) -> bool {
-    use crate::ui::pages::library::TreeItem;
+const fn is_selectable(item: &TreeItem) -> bool {
     !matches!(
         item,
         TreeItem::ArtistLabel { .. } | TreeItem::AlbumLabel { .. }
@@ -998,11 +687,7 @@ const fn is_selectable(item: &crate::ui::pages::library::TreeItem) -> bool {
 
 /// Step the tree selection one row, skipping non-selectable `ArtistLabel`
 /// headers and clamping at the ends. `None` starts at the first selectable row.
-fn step_tree_selection(
-    items: &[crate::ui::pages::library::TreeItem],
-    from: Option<usize>,
-    down: bool,
-) -> Option<usize> {
+fn step_tree_selection(items: &[TreeItem], from: Option<usize>, down: bool) -> Option<usize> {
     let selectable = |i: usize| is_selectable(&items[i]);
     let Some(cur) = from else {
         return (0..items.len()).find(|&i| selectable(i));

@@ -1,518 +1,418 @@
 use crossterm::event::{self, KeyCode};
+use rand::seq::SliceRandom;
 
 use crate::error::Error;
+use crate::ipc::DaemonResponse;
+use crate::subsonic::models::Child;
 
+use super::input_songs::Ask;
 use super::keys::Action;
 use super::paging;
-use super::{App, AppState, DaemonRequest, EnqueueMode, Page};
+use super::{App, AppState, DaemonRequest, EnqueueMode, Page, PlaylistsState};
+
+/// What a playlist key or click leaves to do once the state locks are free.
+pub(super) enum Step {
+    Ask(Ask),
+    /// Load a playlist into the song pane.
+    Open {
+        id: String,
+        name: String,
+        turn: u64,
+    },
+    /// Save a change to the song pane, which already shows it.
+    Edit {
+        id: String,
+        req: DaemonRequest,
+    },
+}
+
+const DONE: Step = Step::Ask(Ask::Nothing);
 
 impl App {
-    // Cohesive playlist/song key-match; the rename + delete-confirm modal overlays already route out to sub-handlers. The remaining single match stays intact (splitting it adds per-arm allows, not clarity).
-    #[allow(clippy::too_many_lines)]
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn handle_playlists_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
+        let step = self.with_state(|s| playlists_step(s, &key)).await;
+        self.run_playlists_step(step).await;
+        Ok(())
+    }
 
-        // Rename box owns all keys while open.
-        if state.client.playlists.renaming {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.handle_playlists_rename_key(key).await;
-        }
-
-        // Delete-confirmation prompt owns y/n/esc while open.
-        if state.client.playlists.confirming_delete {
-            let _ = state;
-            drop(cs);
-            drop(ds);
-            return self.handle_playlists_delete_confirm_key(key).await;
-        }
-
-        let act = state.client.keymap.page_action(Page::Playlists, &key);
-        if let Some(jump) = act.and_then(Action::jump) {
-            if state.client.playlists.focus == 0 {
-                let height = paging::pane_rows(
-                    state
-                        .client
-                        .layout
-                        .content_left
-                        .unwrap_or(state.client.layout.content),
-                );
-                state.client.playlists.selected_playlist = paging::jump_index(
-                    state.client.playlists.selected_playlist,
-                    state.daemon.library.playlists.len(),
-                    height,
-                    jump,
-                );
-            } else {
-                let height = paging::pane_rows(
-                    state
-                        .client
-                        .layout
-                        .content_right
-                        .unwrap_or(state.client.layout.content),
-                );
-                state.client.playlists.selected_song = paging::jump_index(
-                    state.client.playlists.selected_song,
-                    state.client.playlists.songs.len(),
-                    height,
-                    jump,
-                );
-            }
-            return Ok(());
-        }
-
-        match act {
-            Some(Action::FocusNext) => {
-                state.client.playlists.focus = (state.client.playlists.focus + 1) % 2;
-            }
-            Some(Action::FocusLeft) => {
-                state.client.playlists.focus = 0;
-            }
-            Some(Action::FocusRight) if !state.client.playlists.songs.is_empty() => {
-                state.client.playlists.focus = 1;
-                if state.client.playlists.selected_song.is_none() {
-                    state.client.playlists.selected_song = Some(0);
-                }
-            }
-            Some(Action::Up) => {
-                if state.client.playlists.focus == 0 {
-                    if let Some(sel) = state.client.playlists.selected_playlist {
-                        if sel > 0 {
-                            state.client.playlists.selected_playlist = Some(sel - 1);
-                        }
-                    } else if !state.daemon.library.playlists.is_empty() {
-                        state.client.playlists.selected_playlist = Some(0);
-                    }
-                } else if let Some(sel) = state.client.playlists.selected_song {
-                    if sel > 0 {
-                        state.client.playlists.selected_song = Some(sel - 1);
-                    }
-                } else if !state.client.playlists.songs.is_empty() {
-                    state.client.playlists.selected_song = Some(0);
-                }
-            }
-            Some(Action::Down) => {
-                if state.client.playlists.focus == 0 {
-                    let max = state.daemon.library.playlists.len().saturating_sub(1);
-                    if let Some(sel) = state.client.playlists.selected_playlist {
-                        if sel < max {
-                            state.client.playlists.selected_playlist = Some(sel + 1);
-                        }
-                    } else if !state.daemon.library.playlists.is_empty() {
-                        state.client.playlists.selected_playlist = Some(0);
-                    }
-                } else {
-                    let max = state.client.playlists.songs.len().saturating_sub(1);
-                    if let Some(sel) = state.client.playlists.selected_song {
-                        if sel < max {
-                            state.client.playlists.selected_song = Some(sel + 1);
-                        }
-                    } else if !state.client.playlists.songs.is_empty() {
-                        state.client.playlists.selected_song = Some(0);
-                    }
-                }
-            }
-            Some(Action::Activate) => {
-                if state.client.playlists.focus == 0 {
-                    if let Some(idx) = state.client.playlists.selected_playlist {
-                        if let Some(playlist) = state.daemon.library.playlists.get(idx) {
-                            let playlist_id = playlist.id.clone();
-                            let playlist_name = playlist.name.clone();
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-
-                            let songs = self.load_playlist(&playlist_id).await;
-                            let ds = self.daemon_state.read().await;
-                            let mut cs = self.client_state.write().await;
-                            let state = AppState {
-                                daemon: &ds,
-                                client: &mut cs,
-                            };
-                            let count = songs.len();
-                            state.client.playlists.songs = songs;
-                            state.client.playlists.selected_song =
-                                if count > 0 { Some(0) } else { None };
-                            state.client.playlists.focus = 1;
-                            state.client.notify(format!(
-                                "Loaded playlist: {playlist_name} ({count} songs)"
-                            ));
-                            return Ok(());
-                        }
-                    }
-                } else if let Some(idx) = state.client.playlists.selected_song {
-                    if idx < state.client.playlists.songs.len() {
-                        let songs = state.client.playlists.songs.clone();
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        return self
-                            .client
-                            .request(DaemonRequest::EnqueueSongs {
-                                songs,
-                                mode: EnqueueMode::PlayPicked(idx),
-                            })
-                            .await
-                            .map(|_| ())
-                            .map_err(Error::from);
-                    }
-                }
-            }
-            Some(Action::Enqueue) => {
-                if state.client.playlists.focus == 1 {
-                    if let Some(idx) = state.client.playlists.selected_song {
-                        if let Some(song) = state.client.playlists.songs.get(idx).cloned() {
-                            let title = song.title.clone();
-                            state.client.notify(format!("Added to queue: {title}"));
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-                            self.send(DaemonRequest::EnqueueSongs {
-                                songs: vec![song],
-                                mode: EnqueueMode::Append,
-                            })
-                            .await;
-                        }
-                    }
-                } else if !state.client.playlists.songs.is_empty() {
-                    let count = state.client.playlists.songs.len();
-                    let songs = state.client.playlists.songs.clone();
-                    state.client.notify(format!("Added {count} songs to queue"));
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    self.send(DaemonRequest::EnqueueSongs {
-                        songs,
-                        mode: EnqueueMode::Append,
-                    })
+    pub(super) async fn run_playlists_step(&self, step: Step) {
+        match step {
+            Step::Ask(ask) => self.run_ask(ask).await,
+            Step::Open { id, name, turn } => {
+                self.detach(|app| async move { app.open_playlist(id, name, turn).await })
                     .await;
-                }
             }
-            Some(Action::PlayNext) => {
-                let insert_pos = state.daemon.queue_position;
-                if state.client.playlists.focus == 1 {
-                    if let Some(idx) = state.client.playlists.selected_song {
-                        if let Some(song) = state.client.playlists.songs.get(idx).cloned() {
-                            let title = song.title.clone();
-                            state.client.notify(format!("Playing next: {title}"));
-                            let _ = state;
-                            drop(cs);
-                            drop(ds);
-                            let mode =
-                                insert_pos.map_or(EnqueueMode::Append, EnqueueMode::InsertAfter);
-                            self.send(DaemonRequest::EnqueueSongs {
-                                songs: vec![song],
-                                mode,
-                            })
-                            .await;
-                        }
-                    }
-                }
+            Step::Edit { id, req } => {
+                self.detach(|app| async move { app.save_playlist_edit(id, req).await })
+                    .await;
             }
-            Some(Action::Shuffle) => {
-                use rand::seq::SliceRandom;
-                if !state.client.playlists.songs.is_empty() {
-                    let mut songs = state.client.playlists.songs.clone();
-                    songs.shuffle(&mut rand::thread_rng());
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    return self
-                        .client
-                        .request(DaemonRequest::EnqueueSongs {
-                            songs,
-                            mode: EnqueueMode::Replace { play_from: Some(0) },
-                        })
-                        .await
-                        .map(|_| ())
-                        .map_err(Error::from);
-                }
-            }
-            Some(Action::StarSelected) if state.client.playlists.focus == 1 => {
-                let song_id =
-                    state.client.playlists.selected_song.and_then(|idx| {
-                        state.client.playlists.songs.get(idx).map(|s| s.id.clone())
-                    });
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                if let Some(id) = song_id {
-                    self.send(DaemonRequest::ToggleStarSong(id)).await;
-                }
-                return Ok(());
-            }
-            Some(Action::RenamePlaylist) if state.client.playlists.focus == 0 => {
-                if let Some(p) = state
-                    .client
-                    .playlists
-                    .selected_playlist
-                    .and_then(|i| state.daemon.library.playlists.get(i))
-                {
-                    state.client.playlists.rename_buf.clone_from(&p.name);
-                    state.client.playlists.renaming = true;
-                }
-            }
-            Some(Action::DeletePlaylist) if state.client.playlists.focus == 0 => {
-                if state
-                    .client
-                    .playlists
-                    .selected_playlist
-                    .and_then(|i| state.daemon.library.playlists.get(i))
-                    .is_some()
-                {
-                    state.client.playlists.confirming_delete = true;
-                }
-            }
-            Some(Action::Remove) if state.client.playlists.focus == 1 => {
-                let playlist_id = state
-                    .client
-                    .playlists
-                    .selected_playlist
-                    .and_then(|i| state.daemon.library.playlists.get(i))
-                    .map(|p| p.id.clone());
-                let index = state.client.playlists.selected_song;
-                if let (Some(playlist_id), Some(index)) = (playlist_id, index) {
-                    if index < state.client.playlists.songs.len() {
-                        state.client.playlists.songs.remove(index);
-                        let len = state.client.playlists.songs.len();
-                        state.client.playlists.selected_song = match len {
-                            0 => None,
-                            _ => Some(index.min(len - 1)),
-                        };
-                        state.client.notify("Removed song from playlist");
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        if let Ok(crate::ipc::DaemonResponse::PlaylistSongs(songs)) = self
-                            .client
-                            .request(DaemonRequest::RemovePlaylistSong { playlist_id, index })
-                            .await
-                        {
-                            self.reconcile_playlist_songs(songs).await;
-                        }
-                        return Ok(());
-                    }
-                }
-            }
-            Some(Action::MoveDown) if state.client.playlists.focus == 1 => {
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                return self.move_playlist_song(1).await;
-            }
-            Some(Action::MoveUp) if state.client.playlists.focus == 1 => {
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                return self.move_playlist_song(-1).await;
-            }
-            Some(Action::AddToPlaylist) if state.client.playlists.focus == 1 => {
-                let song = state
-                    .client
-                    .playlists
-                    .selected_song
-                    .and_then(|i| state.client.playlists.songs.get(i))
-                    .cloned();
-                if let Some(song) = song {
-                    if state.daemon.library.playlists.is_empty() {
-                        state.client.notify("No playlists to add to");
-                    } else {
-                        state.client.open_playlist_picker(song);
-                    }
-                }
-            }
-            _ => {}
         }
-
-        Ok(())
     }
 
-    /// Key handler for the add-to-playlist picker overlay; owns all input
-    /// while open. Enter adds the held song to the highlighted playlist.
-    async fn handle_playlists_rename_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
+    async fn open_playlist(&self, id: String, name: String, turn: u64) {
+        let Some(songs) = self.load_playlist(&id).await else {
+            return;
         };
-        match key.code {
-            KeyCode::Esc => {
-                state.client.playlists.renaming = false;
-                state.client.playlists.rename_buf.clear();
+        self.with_client(|client| {
+            let p = &mut client.playlists;
+            if p.open_turn != turn {
+                return;
             }
-            KeyCode::Backspace => {
-                state.client.playlists.rename_buf.pop();
-            }
-            KeyCode::Char(c) => {
-                state.client.playlists.rename_buf.push(c);
-            }
-            KeyCode::Enter => {
-                let name = state.client.playlists.rename_buf.trim().to_string();
-                let id = state
-                    .client
-                    .playlists
-                    .selected_playlist
-                    .and_then(|i| state.daemon.library.playlists.get(i))
-                    .map(|p| p.id.clone());
-                state.client.playlists.renaming = false;
-                state.client.playlists.rename_buf.clear();
-                if name.is_empty() {
-                    state.client.notify("Playlist name cannot be empty");
-                    return Ok(());
-                }
-                let Some(id) = id else { return Ok(()) };
-                state.client.notify(format!("Renamed playlist to: {name}"));
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                self.send(DaemonRequest::RenamePlaylist { id, name }).await;
-                return Ok(());
-            }
-            _ => {}
-        }
-        Ok(())
+            let count = songs.len();
+            p.songs = songs;
+            p.loaded = Some(id);
+            p.selected_song = (count > 0).then_some(0);
+            p.focus = 1;
+            client.notify(format!("Loaded playlist: {name} ({count} songs)"));
+        })
+        .await;
     }
 
-    async fn handle_playlists_delete_confirm_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
+    /// Save an edit, then show the server's list: after a failure the pane still
+    /// holds the edit, and the next one would hit the wrong song.
+    async fn save_playlist_edit(&self, id: String, req: DaemonRequest) {
+        let songs = match self.client.request(req).await {
+            Ok(DaemonResponse::PlaylistSongs(songs)) => Some(songs),
+            Ok(_) => None,
+            Err(e) => {
+                self.report_failure(&e).await;
+                Some(self.load_playlist(&id).await.unwrap_or_default())
+            }
         };
-        match key.code {
-            KeyCode::Char('y' | 'Y') => {
-                let id = state
-                    .client
-                    .playlists
-                    .selected_playlist
-                    .and_then(|i| state.daemon.library.playlists.get(i))
-                    .map(|p| p.id.clone());
-                state.client.playlists.confirming_delete = false;
-                let Some(id) = id else { return Ok(()) };
-                state.client.playlists.songs.clear();
-                state.client.playlists.selected_song = None;
-                state.client.notify("Deleted playlist");
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                self.send(DaemonRequest::DeletePlaylist { id }).await;
-                return Ok(());
-            }
-            KeyCode::Char('n' | 'N') | KeyCode::Esc => {
-                state.client.playlists.confirming_delete = false;
-            }
-            _ => {}
+        let mut cs = self.client_state.write().await;
+        cs.playlists.editing = false;
+        if let Some(songs) = songs {
+            cs.playlists.reconcile(&id, songs);
         }
-        Ok(())
     }
 
     pub(super) async fn handle_playlist_picker_key(
         &self,
         key: event::KeyEvent,
     ) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let count = ds.library.playlists.len();
-        match key.code {
-            KeyCode::Esc => {
-                cs.playlist_picker.active = false;
-                cs.playlist_picker.song = None;
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                cs.playlist_picker.selected = cs.playlist_picker.selected.saturating_sub(1);
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                if cs.playlist_picker.selected + 1 < count {
-                    cs.playlist_picker.selected += 1;
-                }
-            }
-            KeyCode::Enter => {
-                let target = ds
-                    .library
-                    .playlists
-                    .get(cs.playlist_picker.selected)
-                    .map(|p| (p.id.clone(), p.name.clone()));
-                let song = cs.playlist_picker.song.clone();
-                cs.playlist_picker.active = false;
-                cs.playlist_picker.song = None;
-                if let (Some((playlist_id, pname)), Some(song)) = (target, song) {
-                    cs.notify(format!("Added '{}' to {}", song.title, pname));
-                    drop(cs);
-                    drop(ds);
-                    self.send(DaemonRequest::AddSongToPlaylist {
-                        playlist_id,
-                        song_id: song.id,
-                    })
-                    .await;
-                    return Ok(());
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Move the highlighted playlist song by `delta` (+1 down, -1 up) and
-    /// persist the new order. Optimistic: the local pane already mirrors the
-    /// server list, so the reordered ids are authoritative.
-    async fn move_playlist_song(&self, delta: isize) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let len = cs.playlists.songs.len();
-        let Some(i) = cs.playlists.selected_song else {
+        let picked = self.with_state(|s| picker_step(s, key.code)).await;
+        let Some((playlist_id, song_id)) = picked else {
             return Ok(());
         };
-        let Some(j) = i.checked_add_signed(delta) else {
-            return Ok(());
-        };
-        if j >= len {
-            return Ok(());
-        }
-        let playlist_id = cs
-            .playlists
-            .selected_playlist
-            .and_then(|p| ds.library.playlists.get(p))
-            .map(|p| p.id.clone());
-        let Some(playlist_id) = playlist_id else {
-            return Ok(());
-        };
-        cs.playlists.songs.swap(i, j);
-        cs.playlists.selected_song = Some(j);
-        let song_ids: Vec<String> = cs.playlists.songs.iter().map(|s| s.id.clone()).collect();
-        drop(cs);
-        drop(ds);
-        if let Ok(crate::ipc::DaemonResponse::PlaylistSongs(songs)) = self
-            .client
-            .request(DaemonRequest::ReorderPlaylist {
+        self.detach(|app| async move {
+            let id = playlist_id.clone();
+            let add = DaemonRequest::AddSongToPlaylist {
                 playlist_id,
-                song_ids,
-            })
-            .await
-        {
-            self.reconcile_playlist_songs(songs).await;
-        }
+                song_id,
+            };
+            if !app.send(add).await {
+                return;
+            }
+            // A move saves the whole pane as the playlist, so the pane must hold the new song.
+            let shown = app.client_state.read().await.playlists.loaded.as_ref() == Some(&id);
+            if shown {
+                if let Some(songs) = app.load_playlist(&id).await {
+                    let mut cs = app.client_state.write().await;
+                    cs.playlists.reconcile(&id, songs);
+                }
+            }
+        })
+        .await;
         Ok(())
     }
+}
 
-    /// Replace the songs pane with the daemon's authoritative list after an
-    /// edit, clamping the selection so an optimistic update cannot diverge.
-    async fn reconcile_playlist_songs(&self, songs: Vec<crate::subsonic::models::Child>) {
-        let mut cs = self.client_state.write().await;
-        let len = songs.len();
-        cs.playlists.songs = songs;
-        cs.playlists.selected_song = match len {
-            0 => None,
-            _ => Some(cs.playlists.selected_song.unwrap_or(0).min(len - 1)),
-        };
+impl PlaylistsState {
+    /// Show the server's songs of playlist `id`, if the pane still shows that playlist.
+    fn reconcile(&mut self, id: &str, songs: Vec<Child>) {
+        if self.loaded.as_deref() != Some(id) {
+            return;
+        }
+        let last = songs.len().checked_sub(1);
+        self.songs = songs;
+        self.selected_song = last.map(|last| self.selected_song.unwrap_or(0).min(last));
     }
+}
+
+fn playlists_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Step {
+    // The rename box and the delete prompt own every key while open.
+    if state.client.playlists.renaming {
+        return Step::Ask(rename_step(state, key.code));
+    }
+    if state.client.playlists.confirming_delete {
+        return Step::Ask(delete_step(state, key.code));
+    }
+    let Some(act) = state.client.keymap.page_action(Page::Playlists, key) else {
+        return DONE;
+    };
+    let p = &mut state.client.playlists;
+    match act {
+        Action::FocusNext => p.focus = (p.focus + 1) % 2,
+        Action::FocusLeft => p.focus = 0,
+        Action::FocusRight if !p.songs.is_empty() => {
+            p.focus = 1;
+            p.selected_song = p.selected_song.or(Some(0));
+        }
+        Action::Shuffle if !p.songs.is_empty() => {
+            let mut songs = p.songs.clone();
+            songs.shuffle(&mut rand::thread_rng());
+            let mode = EnqueueMode::Replace { play_from: Some(0) };
+            return Step::Ask(Ask::Now(state.play(songs, mode)));
+        }
+        _ if p.focus == 1 => return song_step(state, act),
+        _ => return list_step(state, act),
+    }
+    DONE
+}
+
+/// A key on the playlist list (left pane).
+fn list_step(state: &mut AppState<'_>, act: Action) -> Step {
+    let len = state.daemon.library.playlists.len();
+    let layout = &state.client.layout;
+    let height = paging::pane_rows(layout.content_left.unwrap_or(layout.content));
+    let p = &mut state.client.playlists;
+    let highlighted = p
+        .selected_playlist
+        .and_then(|i| state.daemon.library.playlists.get(i));
+    if let Some(jump) = act.jump() {
+        p.selected_playlist = paging::jump_index(p.selected_playlist, len, height, jump);
+        return DONE;
+    }
+    match act {
+        Action::Up | Action::Down => {
+            let down = act == Action::Down;
+            p.selected_playlist = paging::step_index(p.selected_playlist, len, down);
+        }
+        Action::Activate => return open_step(state),
+        Action::Enqueue if !p.songs.is_empty() => {
+            let songs = p.songs.clone();
+            let count = songs.len();
+            state.client.notify(format!("Added {count} songs to queue"));
+            return Step::Ask(Ask::Now(DaemonRequest::EnqueueSongs {
+                songs,
+                mode: EnqueueMode::Append,
+            }));
+        }
+        Action::RenamePlaylist => {
+            if let Some(playlist) = highlighted {
+                p.rename_buf.clone_from(&playlist.name);
+                p.renaming = true;
+            }
+        }
+        Action::DeletePlaylist => p.confirming_delete = highlighted.is_some(),
+        _ => {}
+    }
+    DONE
+}
+
+/// Open the highlighted playlist in the song pane.
+pub(super) fn open_step(state: &mut AppState<'_>) -> Step {
+    let p = &mut state.client.playlists;
+    let Some(playlist) = p
+        .selected_playlist
+        .and_then(|i| state.daemon.library.playlists.get(i))
+    else {
+        return DONE;
+    };
+    p.open_turn = p.open_turn.wrapping_add(1);
+    Step::Open {
+        id: playlist.id.clone(),
+        name: playlist.name.clone(),
+        turn: p.open_turn,
+    }
+}
+
+/// Play the song pane from row `at`.
+pub(super) fn play_pane_step(state: &mut AppState<'_>, at: usize) -> Step {
+    let songs = state.client.playlists.songs.clone();
+    if at >= songs.len() {
+        return DONE;
+    }
+    Step::Ask(Ask::Now(state.play(songs, EnqueueMode::PlayPicked(at))))
+}
+
+/// A key on the song pane (right).
+fn song_step(state: &mut AppState<'_>, act: Action) -> Step {
+    let layout = &state.client.layout;
+    let height = paging::pane_rows(layout.content_right.unwrap_or(layout.content));
+    let p = &mut state.client.playlists;
+    if let Some(jump) = act.jump() {
+        p.selected_song = paging::jump_index(p.selected_song, p.songs.len(), height, jump);
+        return DONE;
+    }
+    match act {
+        Action::Up | Action::Down => {
+            let down = act == Action::Down;
+            p.selected_song = paging::step_index(p.selected_song, p.songs.len(), down);
+        }
+        Action::Activate => {
+            if let Some(at) = p.selected_song {
+                return play_pane_step(state, at);
+            }
+        }
+        Action::Enqueue | Action::PlayNext => return queue_song_step(state, act),
+        Action::Remove => return remove_step(state),
+        Action::MoveDown => return move_step(state, 1),
+        Action::MoveUp => return move_step(state, -1),
+        Action::StarSelected => {
+            return Step::Ask(state.star_request().map_or(Ask::Nothing, Ask::Slow));
+        }
+        Action::AddToPlaylist => state.offer_playlists(),
+        _ => {}
+    }
+    DONE
+}
+
+fn queue_song_step(state: &mut AppState<'_>, act: Action) -> Step {
+    let p = &state.client.playlists;
+    let Some(song) = p.selected_song.and_then(|i| p.songs.get(i)).cloned() else {
+        return DONE;
+    };
+    let (label, mode) = if act == Action::PlayNext {
+        ("Playing next", state.play_next_mode())
+    } else {
+        ("Added to queue", EnqueueMode::Append)
+    };
+    state.client.notify(format!("{label}: {}", song.title));
+    Step::Ask(Ask::Now(DaemonRequest::EnqueueSongs {
+        songs: vec![song],
+        mode,
+    }))
+}
+
+/// Start a change to the song pane: the playlist it belongs to, unless a change still saves.
+fn begin_edit(state: &mut AppState<'_>) -> Option<String> {
+    let id = state.client.playlists.loaded.clone()?;
+    if state.client.playlists.editing {
+        state
+            .client
+            .notify("The last playlist change is not saved yet");
+        return None;
+    }
+    state.client.playlists.editing = true;
+    Some(id)
+}
+
+fn remove_step(state: &mut AppState<'_>) -> Step {
+    let p = &state.client.playlists;
+    let Some(index) = p.selected_song.filter(|&i| i < p.songs.len()) else {
+        return DONE;
+    };
+    let Some(id) = begin_edit(state) else {
+        return DONE;
+    };
+    let p = &mut state.client.playlists;
+    p.songs.remove(index);
+    p.selected_song = p.songs.len().checked_sub(1).map(|last| index.min(last));
+    state.client.notify("Removed song from playlist");
+    let req = DaemonRequest::RemovePlaylistSong {
+        playlist_id: id.clone(),
+        index,
+    };
+    Step::Edit { id, req }
+}
+
+/// Move the highlighted song by `delta` (+1 down, -1 up) and save the new order.
+fn move_step(state: &mut AppState<'_>, delta: isize) -> Step {
+    let p = &state.client.playlists;
+    let Some(from) = p.selected_song else {
+        return DONE;
+    };
+    let Some(to) = from
+        .checked_add_signed(delta)
+        .filter(|to| from.max(*to) < p.songs.len())
+    else {
+        return DONE;
+    };
+    let Some(id) = begin_edit(state) else {
+        return DONE;
+    };
+    let p = &mut state.client.playlists;
+    p.songs.swap(from, to);
+    p.selected_song = Some(to);
+    let req = DaemonRequest::ReorderPlaylist {
+        playlist_id: id.clone(),
+        song_ids: p.songs.iter().map(|s| s.id.clone()).collect(),
+    };
+    Step::Edit { id, req }
+}
+
+fn highlighted_id(state: &AppState<'_>) -> Option<String> {
+    let at = state.client.playlists.selected_playlist?;
+    let playlist = state.daemon.library.playlists.get(at)?;
+    Some(playlist.id.clone())
+}
+
+fn rename_step(state: &mut AppState<'_>, code: KeyCode) -> Ask {
+    let p = &mut state.client.playlists;
+    match code {
+        KeyCode::Esc => {
+            p.renaming = false;
+            p.rename_buf.clear();
+        }
+        KeyCode::Backspace => {
+            p.rename_buf.pop();
+        }
+        KeyCode::Char(c) => p.rename_buf.push(c),
+        KeyCode::Enter => {
+            p.renaming = false;
+            let name = std::mem::take(&mut p.rename_buf).trim().to_string();
+            if name.is_empty() {
+                state.client.notify("Playlist name cannot be empty");
+            } else if let Some(id) = highlighted_id(state) {
+                state.client.notify(format!("Renamed playlist to: {name}"));
+                return Ask::Slow(DaemonRequest::RenamePlaylist { id, name });
+            }
+        }
+        _ => {}
+    }
+    Ask::Nothing
+}
+
+fn delete_step(state: &mut AppState<'_>, code: KeyCode) -> Ask {
+    let id = highlighted_id(state);
+    let p = &mut state.client.playlists;
+    match code {
+        KeyCode::Char('y' | 'Y') => {
+            p.confirming_delete = false;
+            let Some(id) = id else { return Ask::Nothing };
+            if p.loaded.as_ref() == Some(&id) {
+                p.songs.clear();
+                p.selected_song = None;
+                p.loaded = None;
+            }
+            // A load of this playlist that still runs must not show it again.
+            p.open_turn = p.open_turn.wrapping_add(1);
+            state.client.notify("Deleted playlist");
+            return Ask::Slow(DaemonRequest::DeletePlaylist { id });
+        }
+        KeyCode::Char('n' | 'N') | KeyCode::Esc => p.confirming_delete = false,
+        _ => {}
+    }
+    Ask::Nothing
+}
+
+/// A key on the add-to-playlist picker, which owns all input while open.
+/// Enter returns the IDs of the chosen playlist and the held song.
+fn picker_step(state: &mut AppState<'_>, code: KeyCode) -> Option<(String, String)> {
+    let playlists = &state.daemon.library.playlists;
+    let picker = &mut state.client.playlist_picker;
+    match code {
+        KeyCode::Esc => {
+            picker.active = false;
+            picker.song = None;
+        }
+        KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(1),
+        KeyCode::Down | KeyCode::Char('j') => {
+            if picker.selected + 1 < playlists.len() {
+                picker.selected += 1;
+            }
+        }
+        KeyCode::Enter => {
+            picker.active = false;
+            let song = picker.song.take()?;
+            let playlist = playlists.get(picker.selected)?;
+            state
+                .client
+                .notify(format!("Added '{}' to {}", song.title, playlist.name));
+            return Some((playlist.id.clone(), song.id));
+        }
+        _ => {}
+    }
+    None
 }

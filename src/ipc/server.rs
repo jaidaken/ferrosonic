@@ -4,8 +4,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tokio::io::AsyncWriteExt;
+use tokio::net::unix::OwnedReadHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
 use crate::daemon::DaemonCore;
@@ -23,7 +25,7 @@ const EVENT_FORWARD_CAPACITY: usize = 256;
 const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Reserve two slots so the snapshot pair is sent atomically or not at all; partial sends would leave the client desynced.
-async fn try_send_resync(tx: &tokio::sync::mpsc::Sender<Frame>, core: &Arc<DaemonCore>) -> bool {
+async fn try_send_resync(tx: &mpsc::Sender<Frame>, core: &Arc<DaemonCore>) -> bool {
     let Ok(p1) = tx.try_reserve() else {
         return false;
     };
@@ -96,9 +98,7 @@ pub async fn serve(core: Arc<DaemonCore>, path: &Path) -> std::io::Result<()> {
                 Ok((stream, _addr)) => {
                     let core = core.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = handle_connection(core, stream).await {
-                            warn!("Client connection ended with error: {}", e);
-                        }
+                        handle_connection(core, stream).await;
                     });
                 }
                 Err(e) => {
@@ -152,33 +152,244 @@ async fn handle_stale_socket(path: &Path) -> std::io::Result<()> {
     }
 }
 
-async fn answer(
-    dispatcher: &dyn DaemonClient,
-    tx: &tokio::sync::mpsc::Sender<Frame>,
+/// How a request is ordered against the others of its connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// One after another: playback, the queue and the settings.
+    Playback,
+    /// One after another too, but beside playback: changes on the music server.
+    Library,
+    /// On its own: loads, and saves that can wait for the user's keychain.
+    Alone,
+}
+
+/// A slow music server must not hold up playback, so what waits for it does not share its lane.
+const fn lane(req: &DaemonRequest) -> Lane {
+    use DaemonRequest as Q;
+    match req {
+        Q::CreatePlaylist { .. }
+        | Q::RenamePlaylist { .. }
+        | Q::DeletePlaylist { .. }
+        | Q::AddSongToPlaylist { .. }
+        | Q::RemovePlaylistSong { .. }
+        | Q::ReorderPlaylist { .. }
+        | Q::ToggleStarSong(_)
+        | Q::SetSongRating { .. }
+        | Q::SetMusicFolder(_) => Lane::Library,
+        Q::RefreshStarred
+        | Q::RefreshRandom
+        | Q::RefreshArtists
+        | Q::RefreshPlaylists
+        | Q::RefreshRadioStations
+        | Q::LoadArtist(_)
+        | Q::LoadAllAlbums
+        | Q::LoadAlbum(_)
+        | Q::LoadPlaylist(_)
+        | Q::Search { .. }
+        | Q::ShuffleLibrary
+        | Q::PlayRandomAlbum
+        | Q::FetchCoverArt { .. }
+        | Q::FetchLyrics { .. }
+        | Q::TestServerConnection { .. }
+        | Q::UpdateServerConfig { .. } => Lane::Alone,
+        _ => Lane::Playback,
+    }
+}
+
+type Job = (u64, DaemonRequest);
+
+/// Answers the requests of one connection.
+struct Dispatcher {
+    client: Arc<dyn DaemonClient>,
+    replies: mpsc::Sender<Frame>,
+    playback: Worker,
+    library: Worker,
+}
+
+/// A task that answers its requests in arrival order.
+struct Worker {
+    jobs: mpsc::Sender<Job>,
+    task: JoinHandle<()>,
+}
+
+impl Worker {
+    fn spawn(client: Arc<dyn DaemonClient>, replies: mpsc::Sender<Frame>) -> Self {
+        let (jobs, mut rx) = mpsc::channel::<Job>(EVENT_FORWARD_CAPACITY);
+        let task = tokio::spawn(async move {
+            while let Some((id, req)) = rx.recv().await {
+                answer(&*client, &replies, id, req).await;
+            }
+        });
+        Self { jobs, task }
+    }
+
+    /// Let the queued requests end.
+    async fn finish(self) {
+        drop(self.jobs);
+        if let Err(e) = self.task.await {
+            error!("Request worker failed: {}", e);
+        }
+    }
+}
+
+impl Dispatcher {
+    fn new(client: Arc<dyn DaemonClient>, replies: mpsc::Sender<Frame>) -> Self {
+        Self {
+            playback: Worker::spawn(client.clone(), replies.clone()),
+            library: Worker::spawn(client.clone(), replies.clone()),
+            client,
+            replies,
+        }
+    }
+
+    /// Start one request. Returns false when a worker is gone, so the connection must close.
+    async fn dispatch(&self, id: u64, req: DaemonRequest) -> bool {
+        // Answered by the reader, so a client can tell a slow request from a hung daemon.
+        if matches!(req, DaemonRequest::Ping) {
+            // A panic in a request ends its worker; close so the client sees it.
+            if self.playback.task.is_finished() || self.library.task.is_finished() {
+                return false;
+            }
+            self.reply(id, Ok(DaemonResponse::Pong)).await;
+            return true;
+        }
+        match lane(&req) {
+            Lane::Playback => self.playback.jobs.send((id, req)).await.is_ok(),
+            Lane::Library => self.library.jobs.send((id, req)).await.is_ok(),
+            Lane::Alone => {
+                self.answer_alone(id, req);
+                true
+            }
+        }
+    }
+
+    fn answer_alone(&self, id: u64, req: DaemonRequest) {
+        let (client, replies) = (self.client.clone(), self.replies.clone());
+        let failed = self.replies.clone();
+        let work = tokio::spawn(async move { answer(&*client, &replies, id, req).await });
+        tokio::spawn(async move {
+            // Without this answer the client would wait for one that never comes.
+            if let Err(e) = work.await {
+                error!("Request {} failed: {}", id, e);
+                let payload = Err("the daemon failed on this request".to_string());
+                send_reply(&failed, id, payload).await;
+            }
+        });
+    }
+
+    async fn reply(&self, id: u64, payload: Result<DaemonResponse, String>) {
+        send_reply(&self.replies, id, payload).await;
+    }
+
+    async fn finish(self) {
+        self.playback.finish().await;
+        self.library.finish().await;
+    }
+}
+
+async fn send_reply(
+    replies: &mpsc::Sender<Frame>,
     id: u64,
-    req: DaemonRequest,
+    payload: Result<DaemonResponse, String>,
 ) {
-    let payload = dispatcher.request(req).await.map_err(|e| e.to_string());
-    if tx.send(Frame::Response { id, payload }).await.is_err() {
+    if replies.send(Frame::Response { id, payload }).await.is_err() {
         debug!("Client left before the reply to request {}", id);
     }
 }
 
-// Cohesive single match/render; splitting would fragment one logical unit.
-#[allow(clippy::too_many_lines)]
-async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<(), FrameError> {
+async fn answer(
+    client: &dyn DaemonClient,
+    replies: &mpsc::Sender<Frame>,
+    id: u64,
+    req: DaemonRequest,
+) {
+    let payload = client.request(req).await.map_err(|e| e.to_string());
+    send_reply(replies, id, payload).await;
+}
+
+/// Forward daemon events to the client; events it had no room for become one full resync.
+async fn forward_events(
+    mut events: broadcast::Receiver<DaemonEvent>,
+    tx: &mpsc::Sender<Frame>,
+    core: &Arc<DaemonCore>,
+) {
+    use tokio::sync::mpsc::error::TrySendError;
+    let mut needs_resync = false;
+    let mut last_resync_at: Option<std::time::Instant> = None;
+    let mut retry = tokio::time::interval(std::time::Duration::from_millis(500));
+    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            ev_res = events.recv() => match ev_res {
+                Ok(ev) => match tx.try_send(Frame::Event(ev)) {
+                    Ok(()) => {
+                        if needs_resync
+                            && try_send_resync(tx, core).await
+                        {
+                            needs_resync = false;
+                            last_resync_at = Some(std::time::Instant::now());
+                        }
+                    }
+                    Err(TrySendError::Full(_)) => {
+                        needs_resync = true;
+                    }
+                    Err(TrySendError::Closed(_)) => break,
+                },
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    warn!("Event subscriber lagged by {}; will resync when room", n);
+                    needs_resync = true;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            _ = retry.tick() => {
+                if needs_resync {
+                    let due = last_resync_at
+                        .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(500));
+                    if due
+                        && try_send_resync(tx, core).await
+                    {
+                        needs_resync = false;
+                        last_resync_at = Some(std::time::Instant::now());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The next frame of the client; `None` when the connection must close.
+async fn next_frame(reader: &mut OwnedReadHalf) -> Option<FrameRead> {
+    let read = read_frame_lenient_with_cap(reader, MAX_REQUEST_FRAME_BYTES);
+    match tokio::time::timeout(IDLE_TIMEOUT, read).await {
+        Err(_elapsed) => {
+            warn!(
+                "Client idle for {:?} with no frame (missed keepalives); closing",
+                IDLE_TIMEOUT
+            );
+            None
+        }
+        Ok(Ok(read)) => Some(read),
+        Ok(Err(FrameError::Closed)) => {
+            debug!("Client closed connection");
+            None
+        }
+        Ok(Err(e)) => {
+            warn!("Frame read error from client: {}", e);
+            None
+        }
+    }
+}
+
+async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) {
     // Counts toward active_clients for the connection's lifetime; the idle-exit
     // monitor only shuts down when this reaches 0.
     let _client = core.client_guard();
-    let (read_half, mut write_half) = stream.into_split();
-    let mut reader = read_half;
-
-    let dispatcher: Arc<dyn DaemonClient> = Arc::new(InProcessClient::new(core.clone()));
-    let mut events: broadcast::Receiver<DaemonEvent> = dispatcher.subscribe();
+    let (mut reader, mut write_half) = stream.into_split();
+    let client: Arc<dyn DaemonClient> = Arc::new(InProcessClient::new(core.clone()));
+    let events = client.subscribe();
 
     // mpsc serialises writes on the single write_half (UnixStream is !Sync).
-    let (writer_tx, mut writer_rx) = tokio::sync::mpsc::channel::<Frame>(EVENT_FORWARD_CAPACITY);
-
+    let (writer_tx, mut writer_rx) = mpsc::channel::<Frame>(EVENT_FORWARD_CAPACITY);
     let writer_task = tokio::spawn(async move {
         while let Some(frame) = writer_rx.recv().await {
             if let Err(e) = write_frame(&mut write_half, &frame).await {
@@ -189,120 +400,18 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
         let _ = write_half.shutdown().await;
     });
 
-    let event_writer_tx = writer_tx.clone();
+    let event_tx = writer_tx.clone();
     let event_core = core.clone();
-    let event_task = tokio::spawn(async move {
-        use tokio::sync::mpsc::error::TrySendError;
-        let mut needs_resync = false;
-        let mut last_resync_at: Option<std::time::Instant> = None;
-        let mut retry = tokio::time::interval(std::time::Duration::from_millis(500));
-        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                ev_res = events.recv() => match ev_res {
-                    Ok(ev) => match event_writer_tx.try_send(Frame::Event(ev)) {
-                        Ok(()) => {
-                            if needs_resync
-                                && try_send_resync(&event_writer_tx, &event_core).await
-                            {
-                                needs_resync = false;
-                                last_resync_at = Some(std::time::Instant::now());
-                            }
-                        }
-                        Err(TrySendError::Full(_)) => {
-                            needs_resync = true;
-                        }
-                        Err(TrySendError::Closed(_)) => break,
-                    },
-                    Err(broadcast::error::RecvError::Lagged(n)) => {
-                        warn!("Event subscriber lagged by {}; will resync when room", n);
-                        needs_resync = true;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                },
-                _ = retry.tick() => {
-                    if needs_resync {
-                        let due = last_resync_at
-                            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(500));
-                        if due
-                            && try_send_resync(&event_writer_tx, &event_core).await
-                        {
-                            needs_resync = false;
-                            last_resync_at = Some(std::time::Instant::now());
-                        }
-                    }
-                }
-            }
-        }
-    });
+    let event_task =
+        tokio::spawn(async move { forward_events(events, &event_tx, &event_core).await });
 
-    // One worker keeps a connection's requests in arrival order. The reader stays
-    // free to answer Ping, so a client can tell a slow request from a hung daemon.
-    let (req_tx, mut req_rx) =
-        tokio::sync::mpsc::channel::<(u64, DaemonRequest)>(EVENT_FORWARD_CAPACITY);
-    let worker_tx = writer_tx.clone();
-    let worker_dispatcher = dispatcher.clone();
-    let worker = tokio::spawn(async move {
-        while let Some((id, req)) = req_rx.recv().await {
-            answer(&*worker_dispatcher, &worker_tx, id, req).await;
-        }
-    });
-
-    loop {
-        let read = match tokio::time::timeout(
-            IDLE_TIMEOUT,
-            read_frame_lenient_with_cap(&mut reader, MAX_REQUEST_FRAME_BYTES),
-        )
-        .await
-        {
-            Err(_elapsed) => {
-                warn!(
-                    "Client idle for {:?} with no frame (missed keepalives); closing",
-                    IDLE_TIMEOUT
-                );
-                break;
-            }
-            Ok(Ok(r)) => r,
-            Ok(Err(FrameError::Closed)) => {
-                debug!("Client closed connection");
-                break;
-            }
-            Ok(Err(e)) => {
-                warn!("Frame read error from client: {}", e);
-                break;
-            }
-        };
-
+    let dispatcher = Dispatcher::new(client, writer_tx);
+    while let Some(read) = next_frame(&mut reader).await {
         match read {
-            FrameRead::Ok(Frame::Request {
-                id,
-                req: DaemonRequest::Ping,
-            }) => {
-                // A panic in a request ends the worker; close so the client sees it.
-                if worker.is_finished() {
-                    break;
-                }
-                let payload = Ok(DaemonResponse::Pong);
-                let _ = writer_tx.send(Frame::Response { id, payload }).await;
-            }
-            // Beside the queue: the keychain can wait for the user, playback must not.
-            FrameRead::Ok(Frame::Request {
-                id,
-                req: req @ DaemonRequest::UpdateServerConfig { .. },
-            }) => {
-                let (dispatcher, tx) = (dispatcher.clone(), writer_tx.clone());
-                tokio::spawn(async move { answer(&*dispatcher, &tx, id, req).await });
-            }
             FrameRead::Ok(Frame::Request { id, req }) => {
-                if req_tx.send((id, req)).await.is_err() {
+                if !dispatcher.dispatch(id, req).await {
                     break;
                 }
-            }
-            FrameRead::Ok(Frame::Response { id, .. }) => {
-                warn!("Client sent a Response frame (id={}), ignoring", id);
-            }
-            FrameRead::Ok(Frame::Event(_)) => {
-                warn!("Client sent an Event frame, ignoring");
             }
             FrameRead::UnknownRequest { id, body } => {
                 // Bodies may carry password fields if an UpdateServerConfig
@@ -313,30 +422,24 @@ async fn handle_connection(core: Arc<DaemonCore>, stream: UnixStream) -> Result<
                     "Unknown request variant from client (id={}); replying with Err: {}",
                     id, redacted
                 );
-                let resp = Frame::Response {
-                    id,
-                    payload: Err(format!("unknown request variant: {redacted}")),
-                };
-                let _ = writer_tx.send(resp).await;
+                let payload = Err(format!("unknown request variant: {redacted}"));
+                dispatcher.reply(id, payload).await;
             }
-            FrameRead::UnknownResponse { id, .. } => {
+            FrameRead::Ok(Frame::Response { id, .. }) | FrameRead::UnknownResponse { id, .. } => {
                 warn!("Client sent a Response frame (id={}), ignoring", id);
             }
-            FrameRead::UnknownEvent { .. } => {
+            FrameRead::Ok(Frame::Event(_)) | FrameRead::UnknownEvent { .. } => {
                 warn!("Client sent an Event frame, ignoring");
             }
         }
     }
 
-    drop(req_tx);
-    if let Err(e) = worker.await {
-        error!("Request worker failed: {}", e);
-    }
-    // Drop last writer_tx so writer_task ends.
-    drop(writer_tx);
+    // The last reply sender goes with the dispatcher, which ends writer_task.
+    dispatcher.finish().await;
+    // It ends by itself only when the next event fails to send, which can take forever.
+    event_task.abort();
     let _ = event_task.await;
     let _ = writer_task.await;
-    Ok(())
 }
 
 #[cfg(test)]

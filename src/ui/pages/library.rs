@@ -18,10 +18,6 @@ use std::collections::HashSet;
 
 #[derive(Clone)]
 /// One row of the library tree.
-// `Song` carries a full `Child` (~200 bytes more than the label variants);
-// rows are built per render from borrowed data, so boxing would only add an
-// allocation per visible row for no memory win.
-#[allow(clippy::large_enum_variant)]
 pub enum TreeItem {
     /// Artist row.
     Artist {
@@ -40,8 +36,8 @@ pub enum TreeItem {
     },
     /// Song row in search results.
     Song {
-        /// The song shown.
-        song: Child,
+        /// The song shown; boxed because a `Child` is far larger than the other rows.
+        song: Box<Child>,
     },
     /// Greyed, non-selectable artist header grouping matched albums in search.
     ArtistLabel {
@@ -225,11 +221,15 @@ fn build_search_items(
                 }),
             }
             for song in &node.songs {
-                items.push(TreeItem::Song { song: song.clone() });
+                items.push(TreeItem::Song {
+                    song: Box::new(song.clone()),
+                });
             }
         }
         for song in &group.direct_songs {
-            items.push(TreeItem::Song { song: song.clone() });
+            items.push(TreeItem::Song {
+                song: Box::new(song.clone()),
+            });
         }
     }
     items
@@ -319,7 +319,9 @@ fn push_expanded_catalog(items: &mut Vec<TreeItem>, mut catalog: Vec<Album>, gro
         let key = album.name.to_lowercase();
         items.push(TreeItem::Album { album });
         if let Some(songs) = by_album.remove(&key) {
-            items.extend(songs.into_iter().map(|song| TreeItem::Song { song }));
+            items.extend(songs.into_iter().map(|song| TreeItem::Song {
+                song: Box::new(song),
+            }));
         }
     }
     for node in &group.albums {
@@ -328,11 +330,15 @@ fn push_expanded_catalog(items: &mut Vec<TreeItem>, mut catalog: Vec<Album>, gro
                 name: node.name.clone(),
                 year: node.year,
             });
-            items.extend(songs.into_iter().map(|song| TreeItem::Song { song }));
+            items.extend(songs.into_iter().map(|song| TreeItem::Song {
+                song: Box::new(song),
+            }));
         }
     }
     for song in &group.direct_songs {
-        items.push(TreeItem::Song { song: song.clone() });
+        items.push(TreeItem::Song {
+            song: Box::new(song.clone()),
+        });
     }
 }
 

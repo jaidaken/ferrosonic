@@ -45,6 +45,6 @@ async fn each_refresh_says_when_the_server_failed() {
         }
         assert!(told, "{name} shows no error");
     }
-    let mut app = App::with_remote_client(Arc::new(client), Config::new());
+    let app = App::with_remote_client(Arc::new(client), Config::new());
     assert!(!app.load_initial_data().await, "no \"Data refreshed\"");
 }

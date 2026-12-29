@@ -164,6 +164,7 @@ async fn ctrl_r_refreshes_and_does_not_cycle_repeat() {
     let client = RecordingClient::new();
     let mut app = app_with(client.clone());
     let before = app.client_state.read().await.settings_state.repeat_mode;
+    app.daemon_state.write().await.config.base_url = "http://127.0.0.1:9".into();
     press(&mut app, key_mod(KeyCode::Char('r'), KeyModifiers::CONTROL)).await;
     // The Ctrl guard (`!m.contains(CONTROL)`) must keep Ctrl-r out of the plain-r
     // arm, and the Ctrl-r arm must run the refresh fan-out.

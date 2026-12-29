@@ -185,7 +185,7 @@ impl AppState<'_> {
                     .selected_index
                     .and_then(|i| build_tree_items(self).into_iter().nth(i))
                     .and_then(|item| match item {
-                        TreeItem::Song { song } => Some(song),
+                        TreeItem::Song { song } => Some(*song),
                         _ => None,
                     })
             }

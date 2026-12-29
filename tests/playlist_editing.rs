@@ -162,6 +162,7 @@ async fn playlists_app(playlists: &[(&str, &str)], songs: &[&str]) -> (App, Test
     {
         let mut cs = app.client_state.write().await;
         cs.playlists.selected_playlist = (!playlists.is_empty()).then_some(0);
+        cs.playlists.loaded = playlists.first().map(|(id, _)| (*id).into());
         cs.playlists.songs = songs
             .iter()
             .map(|t| Child {

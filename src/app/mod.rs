@@ -1,5 +1,6 @@
 //! Main application module
 
+mod actions;
 pub mod cava_pipe;
 pub mod client_state;
 pub mod event_pump;
@@ -70,7 +71,8 @@ pub struct App {
     pub(crate) cava_started: Option<std::time::Instant>,
     /// Text of a user cava config that cava refused; ignored until it changes.
     pub(crate) cava_refused: Option<String>,
-    pub(crate) last_click: Option<(u16, u16, std::time::Instant)>,
+    /// How long work on the music server may hold the keys; `None` waits until it ends.
+    pub(crate) key_wait: Option<Duration>,
     /// Guard must never span an .await; `clippy::await_holding_lock` enforces.
     pub(crate) cover_art: std::sync::Arc<std::sync::Mutex<crate::ui::cover_art::CoverArtState>>,
 }
@@ -97,7 +99,7 @@ impl App {
             cava_config: None,
             cava_started: None,
             cava_refused: None,
-            last_click: None,
+            key_wait: None,
             cover_art: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::ui::cover_art::CoverArtState {
                     picker: None,
@@ -130,7 +132,7 @@ impl App {
             cava_config: None,
             cava_started: None,
             cava_refused: None,
-            last_click: None,
+            key_wait: None,
             cover_art: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::ui::cover_art::CoverArtState {
                     picker: None,
@@ -314,13 +316,17 @@ impl App {
         }
     }
 
-    pub(crate) async fn load_album(&self, album_id: &str) -> Vec<crate::subsonic::models::Child> {
+    /// Songs of an album; `None` when the load failed, which the user then sees.
+    pub(crate) async fn load_album(
+        &self,
+        album_id: &str,
+    ) -> Option<Vec<crate::subsonic::models::Child>> {
         match self
             .client
             .request(DaemonRequest::LoadAlbum(album_id.to_string()))
             .await
         {
-            Ok(crate::ipc::DaemonResponse::AlbumSongs(songs)) => songs,
+            Ok(crate::ipc::DaemonResponse::AlbumSongs(songs)) => Some(songs),
             other => self.report_load_failure("album", other).await,
         }
     }
@@ -328,13 +334,13 @@ impl App {
     pub(crate) async fn load_artist_albums(
         &self,
         artist_id: &str,
-    ) -> Vec<crate::subsonic::models::Album> {
+    ) -> Option<Vec<crate::subsonic::models::Album>> {
         match self
             .client
             .request(DaemonRequest::LoadArtist(artist_id.to_string()))
             .await
         {
-            Ok(crate::ipc::DaemonResponse::ArtistAlbums(albums)) => albums,
+            Ok(crate::ipc::DaemonResponse::ArtistAlbums(albums)) => Some(albums),
             other => self.report_load_failure("artist", other).await,
         }
     }
@@ -344,7 +350,7 @@ impl App {
         &self,
         what: &str,
         reply: Result<crate::ipc::DaemonResponse, crate::ipc::protocol::IpcError>,
-    ) -> Vec<T> {
+    ) -> Option<T> {
         let why = match reply {
             Ok(_) => "unexpected reply".to_string(),
             Err(e) => e.to_string(),
@@ -354,7 +360,7 @@ impl App {
             .write()
             .await
             .notify_error(format!("Could not load {what}: {why}"));
-        Vec::new()
+        None
     }
 
     /// Send `req`; a failure becomes an error notification. Returns whether it succeeded.
@@ -386,13 +392,13 @@ impl App {
     pub(crate) async fn load_playlist(
         &self,
         playlist_id: &str,
-    ) -> Vec<crate::subsonic::models::Child> {
+    ) -> Option<Vec<crate::subsonic::models::Child>> {
         match self
             .client
             .request(DaemonRequest::LoadPlaylist(playlist_id.to_string()))
             .await
         {
-            Ok(crate::ipc::DaemonResponse::PlaylistSongs(songs)) => songs,
+            Ok(crate::ipc::DaemonResponse::PlaylistSongs(songs)) => Some(songs),
             other => self.report_load_failure("playlist", other).await,
         }
     }
@@ -500,7 +506,7 @@ impl App {
     }
 
     /// Refresh the library lists from the daemon. Returns whether every refresh succeeded.
-    pub async fn load_initial_data(&mut self) -> bool {
+    pub async fn load_initial_data(&self) -> bool {
         {
             let mut cs = self.client_state.write().await;
             cs.songs.selected_option = Some(SongOption::Starred);
@@ -550,6 +556,7 @@ impl App {
         clear_screen(terminal).map_err(UiError::render)?;
         // a closed terminal can leave source.next blocked for good (crossterm spins on read() = 0)
         let quit_wake = self.client_state.read().await.quit_wake.clone();
+        self.key_wait = Some(KEY_WAIT);
         loop {
             let tick_rate = self.tick_rate();
             self.draw_once(terminal).await?;
@@ -622,6 +629,9 @@ impl App {
         cs.check_notification_timeout();
     }
 }
+
+/// Long enough for a server nearby to answer first, short enough not to feel stuck.
+const KEY_WAIT: Duration = Duration::from_millis(250);
 
 /// Clear the whole screen and repaint every cell on the next draw.
 ///

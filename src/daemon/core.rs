@@ -200,6 +200,8 @@ pub struct DaemonCore {
     /// capture the gen at start and discard their result if it changed,
     /// preventing stale results from one server polluting the next.
     pub(super) config_gen: std::sync::atomic::AtomicU64,
+    /// Counts the requests to play something new, see `next_play`.
+    play_turn: std::sync::atomic::AtomicU64,
     /// Flipped to true on shutdown so background spawn tasks (fast
     /// probe, cava watchers) can exit promptly instead of holding
     /// `Arc<Self>` alive until their own timers fire.
@@ -292,6 +294,7 @@ impl DaemonCore {
             last_loadfile: std::sync::Mutex::new(None),
             loadfile_gen: std::sync::atomic::AtomicU64::new(0),
             config_gen: std::sync::atomic::AtomicU64::new(0),
+            play_turn: std::sync::atomic::AtomicU64::new(0),
             shutdown: std::sync::atomic::AtomicBool::new(false),
             shutdown_notify: tokio::sync::Notify::new(),
             library_version: std::sync::atomic::AtomicU64::new(0),
@@ -342,9 +345,31 @@ impl DaemonCore {
             let state = self.state.read().await;
             (state.config.replay_gain, state.config.replay_gain_preamp)
         };
+        self.release_orphaned_pins().await;
         let mut mpv = self.mpv.lock().await;
         mpv.set_replay_gain(mode, preamp).await?;
         mpv.start().await.map_err(Into::into)
+    }
+
+    /// Start playing something new. A pick that was slower to load must not replace it.
+    pub(crate) fn next_play(&self) -> u64 {
+        use std::sync::atomic::Ordering;
+        self.play_turn.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Whether nothing newer started since `next_play` returned `turn`.
+    pub(super) fn is_newest_play(&self, turn: u64) -> bool {
+        self.play_turn.load(std::sync::atomic::Ordering::Acquire) == turn
+    }
+
+    /// Release the sample rate of a killed player. Bounded, because a hung
+    /// `pw-metadata` must not keep the player from starting.
+    async fn release_orphaned_pins(&self) {
+        const WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+        let release = async { self.pipewire.lock().await.release_orphaned_pins().await };
+        if tokio::time::timeout(WAIT, release).await.is_err() {
+            warn!("pw-metadata did not answer; a killed player's sample rate may stay");
+        }
     }
 
     /// Spawn the task that converts mpv end-file events into auto-advance.

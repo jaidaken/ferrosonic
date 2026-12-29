@@ -45,6 +45,7 @@ async fn app_on_playlists(client: Arc<RecordingClient>, focus: usize) -> App {
         cs.playlists.focus = focus;
         cs.playlists.selected_playlist = Some(0);
         cs.playlists.songs = vec![song("s0", "S0"), song("s1", "S1")];
+        cs.playlists.loaded = Some("p0".into());
         cs.playlists.selected_song = Some(0);
     }
     app

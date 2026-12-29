@@ -56,9 +56,17 @@ pub struct ArtistsState {
     pub album_selected: Option<usize>,
     /// First visible row of the album list.
     pub album_scroll_offset: usize,
+    /// Counts the changes of the song pane; a load that is not the newest is dropped.
+    pub pane_turn: u64,
 }
 
 impl ArtistsState {
+    /// Start a change of the song pane, and make every load before it stale.
+    pub const fn next_pane(&mut self) -> u64 {
+        self.pane_turn = self.pane_turn.wrapping_add(1);
+        self.pane_turn
+    }
+
     /// Reset the library search back to the pristine artist tree.
     ///
     /// ```
@@ -136,8 +144,15 @@ pub struct QueueState {
 pub struct PlaylistsState {
     /// Highlighted playlist index.
     pub selected_playlist: Option<usize>,
-    /// Songs of the selected playlist.
+    /// Songs of the playlist `loaded`, which need not be the highlighted one.
     pub songs: Vec<Child>,
+    /// ID of the playlist that `songs` came from; song edits go to this one.
+    pub loaded: Option<String>,
+    /// Counts the playlists opened; a load that is not the newest is dropped.
+    pub open_turn: u64,
+    /// True while the server saves a change to `songs`; the next change must wait,
+    /// because it names a song by its place in the list.
+    pub editing: bool,
     /// Highlighted song index in the song pane.
     pub selected_song: Option<usize>,
     /// 0 = playlists, 1 = songs.

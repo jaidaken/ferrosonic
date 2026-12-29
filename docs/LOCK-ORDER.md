@@ -110,7 +110,8 @@ local state, not on `DaemonCore`. Its lock order with respect to
 `daemon_state` / `client_state` is documented in `src/app/mod.rs`
 (`apply_event`).
 
-`PipeWireController` runs work on a dedicated thread via
-`crossbeam-channel`; the `pipewire` Mutex on `DaemonCore` is the
-serialization point and never overlaps with the runner thread's own
-state.
+`PipeWireController` holds no lock of its own. It starts one
+`pw-metadata` process per call and waits for it, so the `pipewire`
+Mutex on `DaemonCore` is what serializes the calls. Only its `Drop`
+uses a thread: the release runs there with a 3 s limit, and that
+thread takes no `DaemonCore` lock.

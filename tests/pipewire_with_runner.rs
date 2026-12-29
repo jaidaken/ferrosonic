@@ -16,6 +16,7 @@ struct FakeRunnerState {
     calls: Vec<Vec<String>>,
     fail_next: Option<String>,
     fail_status: bool,
+    listing: String,
 }
 
 #[derive(Clone)]
@@ -38,6 +39,17 @@ impl FakeRunner {
         self.inner.lock().unwrap().fail_status = true;
     }
 
+    /// What `pw-metadata` prints as the current `clock.force-rate`.
+    fn list_rate(&self, rate: u32) {
+        self.inner.lock().unwrap().listing = format!(
+            "Found \"settings\" metadata 31\nupdate: id:0 key:'clock.force-rate' value:'{rate}' type:''\n"
+        );
+    }
+
+    fn released(&self) -> bool {
+        self.calls().iter().any(|c| c.ends_with(&["0".to_string()]))
+    }
+
     fn calls(&self) -> Vec<Vec<String>> {
         self.inner.lock().unwrap().calls.clone()
     }
@@ -57,7 +69,7 @@ fn capture(state: &mut FakeRunnerState, args: &[&str]) -> Result<Output, AudioEr
     };
     Ok(Output {
         status: std::process::ExitStatus::from_raw(code << 8),
-        stdout: Vec::new(),
+        stdout: state.listing.clone().into_bytes(),
         stderr,
     })
 }
@@ -173,4 +185,78 @@ async fn the_test_guard_blocks_the_real_pw_metadata() {
     let mut ctrl = PipeWireController::new();
     assert!(ctrl.set_rate(48000).await.is_err());
     assert_eq!(ctrl.get_current_rate(), None);
+}
+
+fn pinning(runner: &FakeRunner, dir: &tempfile::TempDir) -> PipeWireController {
+    PipeWireController::with_runner(Arc::new(runner.clone()))
+        .with_note_dir(dir.path().to_path_buf())
+}
+
+fn notes(dir: &tempfile::TempDir) -> usize {
+    std::fs::read_dir(dir.path()).unwrap().count()
+}
+
+/// The note of a player that was killed while it held `rate`.
+fn killed_player_note(dir: &tempfile::TempDir, rate: &str) {
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let path = dir.path().join(format!("pipewire-pin.{pid}"));
+    ferrosonic::io_util::atomic_write_bytes(&path, rate.as_bytes()).unwrap();
+}
+
+#[tokio::test]
+async fn the_pin_note_lives_exactly_as_long_as_the_pin() {
+    let dir = common::tempdir();
+    let runner = FakeRunner::new();
+    let mut ctrl = pinning(&runner, &dir);
+    ctrl.set_rate(44_100).await.unwrap();
+    assert_eq!(notes(&dir), 1);
+    ctrl.clear_forced_rate().await.unwrap();
+    assert_eq!(notes(&dir), 0);
+    ctrl.set_rate(48_000).await.unwrap();
+    drop(ctrl);
+    assert_eq!(notes(&dir), 0);
+    runner.fail_with_nonzero_status();
+    assert!(pinning(&runner, &dir).set_rate(96_000).await.is_err());
+    assert_eq!(notes(&dir), 0, "a failed pin leaves no note");
+}
+
+#[tokio::test]
+async fn a_killed_players_pin_is_released_at_the_next_start() {
+    let dir = common::tempdir();
+    killed_player_note(&dir, "44100");
+    let runner = FakeRunner::new();
+    runner.list_rate(44_100);
+    pinning(&runner, &dir).release_orphaned_pins().await;
+    assert!(runner.released());
+    assert_eq!(notes(&dir), 0);
+}
+
+#[tokio::test]
+async fn a_pin_that_is_not_the_killed_players_stays() {
+    let dir = common::tempdir();
+    let runner = FakeRunner::new();
+    // Another program changed the rate after the kill.
+    killed_player_note(&dir, "44100");
+    runner.list_rate(96_000);
+    pinning(&runner, &dir).release_orphaned_pins().await;
+    assert!(!runner.released());
+    assert_eq!(notes(&dir), 0);
+    // A player that still runs holds this one.
+    let mut running = pinning(&runner, &dir);
+    running.set_rate(96_000).await.unwrap();
+    pinning(&runner, &dir).release_orphaned_pins().await;
+    assert!(!runner.released());
+    assert_eq!(notes(&dir), 1);
+}
+
+#[tokio::test]
+async fn an_unanswered_release_is_tried_again_at_the_next_start() {
+    let dir = common::tempdir();
+    killed_player_note(&dir, "44100");
+    let runner = FakeRunner::new();
+    runner.fail_next_with("no PipeWire");
+    pinning(&runner, &dir).release_orphaned_pins().await;
+    assert_eq!(notes(&dir), 1);
 }

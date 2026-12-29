@@ -54,12 +54,33 @@ pub struct ClientState {
     pub volume_adjusted_at: Option<Instant>,
     /// Active key bindings: defaults plus the `[keys]` config table.
     pub keymap: std::sync::Arc<crate::app::keys::Keymap>,
+    /// Counts the requests to play something new, so a slow load cannot
+    /// replace what the user started after it.
+    pub play_turn: u64,
+    /// Where and when the last click was, to detect a double click.
+    pub last_click: Option<(u16, u16, Instant)>,
 }
+
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How long the volume slider stays up after the last change.
 pub const VOLUME_SLIDER_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl ClientState {
+    /// Start playing something new, and make every load before it stale.
+    pub const fn next_play(&mut self) -> u64 {
+        self.play_turn = self.play_turn.wrapping_add(1);
+        self.play_turn
+    }
+
+    /// Record a click; returns the one before it when that is recent enough for a double click.
+    pub fn note_click(&mut self, x: u16, y: u16) -> Option<(u16, u16)> {
+        self.last_click
+            .replace((x, y, Instant::now()))
+            .filter(|(_, _, at)| at.elapsed() < DOUBLE_CLICK)
+            .map(|(x, y, _)| (x, y))
+    }
+
     /// End the main event loop, also while it waits on a terminal read that never returns.
     pub fn request_quit(&mut self) {
         self.should_quit = true;

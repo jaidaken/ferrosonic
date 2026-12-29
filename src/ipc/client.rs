@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use tokio::sync::broadcast;
 use tracing::warn;
 
+use crate::daemon::core::PlayMode;
 use crate::daemon::DaemonCore;
 use crate::ipc::protocol::{DaemonEvent, DaemonRequest, DaemonResponse, EnqueueMode, IpcError};
 
@@ -39,163 +40,104 @@ impl InProcessClient {
 
 #[async_trait]
 impl DaemonClient for InProcessClient {
-    // Exhaustive ~50-command router; one flat match compiles to a single jump table and reads clearer than nesting the wire-protocol enum.
-    #[allow(clippy::too_many_lines)]
     async fn request(&self, req: DaemonRequest) -> Result<DaemonResponse, IpcError> {
+        use DaemonRequest as Q;
         let core = &self.core;
+        self.note_play(&req);
         match req {
-            DaemonRequest::Pause => ok_response(core.pause_playback().await),
-            DaemonRequest::Resume => ok_response(core.resume_playback().await),
-            DaemonRequest::TogglePause => ok_response(core.toggle_pause().await),
-            DaemonRequest::Stop => ok_response(core.stop_keep_queue().await),
-            DaemonRequest::Seek(pos) => ok_response(core.seek(pos).await),
-            DaemonRequest::SeekRelative(off) => ok_response(core.seek_relative(off).await),
-            DaemonRequest::Next => ok_response(core.next_track().await),
-            DaemonRequest::Previous => ok_response(core.prev_track().await),
-            DaemonRequest::SetVolume(v) => ok_response(core.set_volume(v).await),
-            DaemonRequest::EnqueueSongs { songs, mode } => self.enqueue_songs(songs, mode).await,
-            DaemonRequest::PlayQueueIndex(pos) => ok_response(
-                core.play_queue_position(pos, crate::daemon::core::PlayMode::Direct)
-                    .await,
-            ),
-            DaemonRequest::RemoveFromQueue(pos) => self.handle_remove_from_queue(pos).await,
-            DaemonRequest::ClearQueue => ok_response(core.stop_playback().await),
-            DaemonRequest::ShuffleQueue => {
-                core.shuffle_queue().await;
-                Ok(DaemonResponse::Ok)
+            Q::Pause => done(core.pause_playback().await),
+            Q::Resume => done(core.resume_playback().await),
+            Q::TogglePause => done(core.toggle_pause().await),
+            Q::Stop => done(core.stop_keep_queue().await),
+            Q::Seek(pos) => done(core.seek(pos).await),
+            Q::SeekRelative(off) => done(core.seek_relative(off).await),
+            Q::Next => done(core.next_track().await),
+            Q::Previous => done(core.prev_track().await),
+            Q::SetVolume(v) => done(core.set_volume(v).await),
+            Q::EnqueueSongs { songs, mode } => self.enqueue_songs(songs, mode).await,
+            Q::PlayQueueIndex(pos) => done(core.play_queue_position(pos, PlayMode::Direct).await),
+            Q::RemoveFromQueue(pos) => self.handle_remove_from_queue(pos).await,
+            Q::ClearQueue => done(core.stop_playback().await),
+            Q::ShuffleQueue => Ok(ack(core.shuffle_queue().await)),
+            Q::ShuffleLibrary => done(core.shuffle_library().await),
+            Q::PlayRandomAlbum => done(core.play_random_album().await),
+            Q::MoveQueueItem { from, to } => Ok(ack(core.move_queue_item(from, to).await)),
+            Q::ClearQueueHistory => {
+                let removed = core.clear_queue_history().await;
+                Ok(DaemonResponse::HistoryCleared(removed))
             }
-            DaemonRequest::ShuffleLibrary => ok_response(core.shuffle_library().await),
-            DaemonRequest::PlayRandomAlbum => ok_response(core.play_random_album().await),
-            DaemonRequest::MoveQueueItem { from, to } => {
-                core.move_queue_item(from, to).await;
-                Ok(DaemonResponse::Ok)
+            Q::RefreshStarred => Ok(refreshed(core.refresh_starred().await)),
+            Q::RefreshRandom => Ok(refreshed(core.refresh_random().await)),
+            Q::RefreshArtists => Ok(self.refresh_artists().await),
+            Q::SetMusicFolder(id) => done(core.set_music_folder(id).await),
+            Q::RefreshPlaylists => Ok(refreshed(core.refresh_playlists().await)),
+            Q::RefreshRadioStations => Ok(refreshed(core.refresh_radio_stations().await)),
+            Q::CreatePlaylist { name, song_ids } => {
+                done(core.create_playlist(&name, &song_ids).await)
             }
-            DaemonRequest::ClearQueueHistory => Ok(DaemonResponse::HistoryCleared(
-                core.clear_queue_history().await,
-            )),
-            DaemonRequest::RefreshStarred => Ok(refresh_response(core.refresh_starred().await)),
-            DaemonRequest::RefreshRandom => Ok(refresh_response(core.refresh_random().await)),
-            DaemonRequest::RefreshArtists => {
-                core.invalidate_library_caches().await;
-                let artists = core.refresh_artists().await;
-                let folders = core.refresh_music_folders().await;
-                Ok(refresh_response(artists && folders))
-            }
-            DaemonRequest::SetMusicFolder(id) => ok_response(core.set_music_folder(id).await),
-            DaemonRequest::RefreshPlaylists => Ok(refresh_response(core.refresh_playlists().await)),
-            DaemonRequest::RefreshRadioStations => {
-                Ok(refresh_response(core.refresh_radio_stations().await))
-            }
-            DaemonRequest::CreatePlaylist { name, song_ids } => {
-                ok_response(core.create_playlist(&name, &song_ids).await)
-            }
-            DaemonRequest::RenamePlaylist { id, name } => {
-                ok_response(core.rename_playlist(&id, &name).await)
-            }
-            DaemonRequest::DeletePlaylist { id } => ok_response(core.delete_playlist(&id).await),
-            DaemonRequest::AddSongToPlaylist {
+            Q::RenamePlaylist { id, name } => done(core.rename_playlist(&id, &name).await),
+            Q::DeletePlaylist { id } => done(core.delete_playlist(&id).await),
+            Q::AddSongToPlaylist {
                 playlist_id,
                 song_id,
-            } => Ok(DaemonResponse::PlaylistSongs(
-                core.playlist_add_song(&playlist_id, &song_id)
-                    .await
-                    .map_err(err)?,
-            )),
-            DaemonRequest::RemovePlaylistSong { playlist_id, index } => {
-                Ok(DaemonResponse::PlaylistSongs(
-                    core.playlist_remove_song(&playlist_id, index)
-                        .await
-                        .map_err(err)?,
-                ))
+            } => playlist_reply(core.playlist_add_song(&playlist_id, &song_id).await),
+            Q::RemovePlaylistSong { playlist_id, index } => {
+                playlist_reply(core.playlist_remove_song(&playlist_id, index).await)
             }
-            DaemonRequest::ReorderPlaylist {
+            Q::ReorderPlaylist {
                 playlist_id,
                 song_ids,
-            } => Ok(DaemonResponse::PlaylistSongs(
-                core.playlist_reorder(&playlist_id, &song_ids)
-                    .await
-                    .map_err(err)?,
-            )),
-            DaemonRequest::ToggleStarSong(id) => ok_response(core.toggle_star_song(&id).await),
-            DaemonRequest::SetSongRating { id, rating } => {
-                ok_response(core.set_song_rating(&id, rating).await)
-            }
-            DaemonRequest::LoadArtist(id) => self.handle_load_artist(&id).await,
-            DaemonRequest::LoadAllAlbums => {
-                Ok(DaemonResponse::AllAlbums(core.load_all_albums().await))
-            }
-            DaemonRequest::LoadAlbum(id) => {
-                Ok(DaemonResponse::AlbumSongs(core.load_album_songs(&id).await))
-            }
-            DaemonRequest::LoadPlaylist(id) => Ok(DaemonResponse::PlaylistSongs(
-                core.load_playlist_songs(&id).await,
-            )),
-            DaemonRequest::Search {
-                query,
+            } => playlist_reply(core.playlist_reorder(&playlist_id, &song_ids).await),
+            Q::ToggleStarSong(id) => done(core.toggle_star_song(&id).await),
+            Q::SetSongRating { id, rating } => done(core.set_song_rating(&id, rating).await),
+            Q::LoadArtist(id) => self.handle_load_artist(&id).await,
+            Q::LoadAllAlbums => Ok(DaemonResponse::AllAlbums(core.load_all_albums().await)),
+            Q::LoadAlbum(id) => Ok(DaemonResponse::AlbumSongs(core.load_album_songs(&id).await)),
+            Q::LoadPlaylist(id) => playlist_reply(Ok(core.load_playlist_songs(&id).await)),
+            Q::Search {
+                query: q,
                 artist_count,
                 album_count,
                 song_count,
-            } => Ok(DaemonResponse::SearchResults(
-                core.search(&query, artist_count, album_count, song_count)
-                    .await,
-            )),
-
-            DaemonRequest::UpdateServerConfig {
-                base_url,
-                username,
-                password,
-            } => Ok(DaemonResponse::ServerConfigSaved(
-                core.update_server_config(&base_url, &username, &password)
-                    .await
-                    .map_err(err)?,
-            )),
-            DaemonRequest::TestServerConnection {
-                base_url,
-                username,
-                password,
             } => {
-                let (ok, message) = core
-                    .test_server_connection(&base_url, &username, &password)
-                    .await;
-                Ok(DaemonResponse::ConnectionTestResult { ok, message })
+                let found = core.search(&q, artist_count, album_count, song_count);
+                Ok(DaemonResponse::SearchResults(found.await))
             }
-            DaemonRequest::SetTheme(name) => ok_response(core.set_theme(&name).await),
-            DaemonRequest::SetCavaEnabled(on) => ok_response(core.set_cava_enabled(on).await),
-            DaemonRequest::SetCavaSize(sz) => ok_response(core.set_cava_size(sz).await),
-            DaemonRequest::SetReplayGain { mode, preamp_db } => {
-                ok_response(core.set_replay_gain(mode, preamp_db).await)
+
+            Q::UpdateServerConfig {
+                base_url,
+                username,
+                password,
+            } => self.save_server(&base_url, &username, &password).await,
+            Q::TestServerConnection {
+                base_url,
+                username,
+                password,
+            } => Ok(self.test_connection(&base_url, &username, &password).await),
+            Q::SetTheme(name) => done(core.set_theme(&name).await),
+            Q::SetCavaEnabled(on) => done(core.set_cava_enabled(on).await),
+            Q::SetCavaSize(sz) => done(core.set_cava_size(sz).await),
+            Q::SetReplayGain { mode, preamp_db } => {
+                done(core.set_replay_gain(mode, preamp_db).await)
             }
-            DaemonRequest::SetCavaView(view) => ok_response(core.set_cava_view(view).await),
-            DaemonRequest::SetDaemonEnabled(on) => ok_response(core.set_daemon_enabled(on).await),
-            DaemonRequest::SetAutoContinue(on) => ok_response(core.set_auto_continue(on).await),
-            DaemonRequest::SetScrobble(on) => ok_response(core.set_scrobble(on).await),
-            DaemonRequest::SetNotifications(on) => ok_response(core.set_notifications(on).await),
-            DaemonRequest::SetQueueFilterEnabled(on) => {
-                ok_response(core.set_queue_filter_enabled(on).await)
+            Q::SetCavaView(view) => done(core.set_cava_view(view).await),
+            Q::SetDaemonEnabled(on) => done(core.set_daemon_enabled(on).await),
+            Q::SetAutoContinue(on) => done(core.set_auto_continue(on).await),
+            Q::SetScrobble(on) => done(core.set_scrobble(on).await),
+            Q::SetNotifications(on) => done(core.set_notifications(on).await),
+            Q::SetQueueFilterEnabled(on) => done(core.set_queue_filter_enabled(on).await),
+            Q::SetRepeatMode(mode) => done(core.set_repeat_mode(mode).await),
+            Q::SetCoverArtEnabled(on) => done(core.set_cover_art_enabled(on).await),
+            Q::SetCoverArtSize(sz) => done(core.set_cover_art_size(sz).await),
+            Q::FetchCoverArt { id, size } => self.handle_fetch_cover_art(&id, size).await,
+            Q::FetchLyrics { id, artist, title } => {
+                let lyrics = core.get_lyrics(&id, &artist, &title).await?;
+                Ok(DaemonResponse::Lyrics(lyrics))
             }
-            DaemonRequest::SetRepeatMode(mode) => ok_response(core.set_repeat_mode(mode).await),
-            DaemonRequest::SetCoverArtEnabled(on) => {
-                ok_response(core.set_cover_art_enabled(on).await)
-            }
-            DaemonRequest::SetCoverArtSize(sz) => ok_response(core.set_cover_art_size(sz).await),
-            DaemonRequest::FetchCoverArt { id, size } => {
-                self.handle_fetch_cover_art(&id, size).await
-            }
-            DaemonRequest::FetchLyrics { id, artist, title } => Ok(DaemonResponse::Lyrics(
-                self.core
-                    .get_lyrics(&id, &artist, &title)
-                    .await
-                    .map_err(err)?,
-            )),
-            DaemonRequest::Subscribe => {
-                warn!("Subscribe sent as request; use DaemonClient::subscribe instead");
-                Ok(DaemonResponse::Ok)
-            }
-            DaemonRequest::Snapshot => {
-                Ok(DaemonResponse::Snapshot(Box::new(core.snapshot().await)))
-            }
-            DaemonRequest::Shutdown => self.handle_shutdown().await,
-            DaemonRequest::Ping => Ok(DaemonResponse::Pong),
+            Q::Subscribe => Ok(ack(warn!("Subscribe sent as a request; ignored"))),
+            Q::Snapshot => Ok(DaemonResponse::Snapshot(Box::new(core.snapshot().await))),
+            Q::Shutdown => self.handle_shutdown().await,
+            Q::Ping => Ok(DaemonResponse::Pong),
         }
     }
 
@@ -233,8 +175,6 @@ impl InProcessClient {
                 }
             }
             EnqueueMode::InsertAfter(pos) => {
-                // The Some arm updates queue_position in place; if-let reads clearer than map_or_else.
-                #[allow(clippy::option_if_let_else)]
                 let resync = {
                     let mut state = self.core.state.write().await;
                     let insert_at = (pos + 1).min(state.queue.len());
@@ -244,15 +184,11 @@ impl InProcessClient {
                     }
                     // Keep the now-playing pointer on the same song; the gapless
                     // preload is stale only when we insert into the next slot.
-                    match state.queue_position {
-                        Some(cur) => {
-                            if insert_at <= cur {
-                                state.queue_position = Some(cur + n);
-                            }
-                            insert_at == cur + 1
-                        }
-                        None => false,
+                    let playing = state.queue_position;
+                    if let Some(cur) = playing.filter(|&cur| insert_at <= cur) {
+                        state.queue_position = Some(cur + n);
                     }
+                    playing.is_some_and(|cur| insert_at == cur + 1)
                 };
                 self.core.broadcast_queue_changed().await;
                 if resync {
@@ -263,15 +199,63 @@ impl InProcessClient {
         Ok(DaemonResponse::Ok)
     }
 
+    async fn refresh_artists(&self) -> DaemonResponse {
+        self.core.invalidate_library_caches().await;
+        let artists = self.core.refresh_artists().await;
+        let folders = self.core.refresh_music_folders().await;
+        refreshed(artists && folders)
+    }
+
+    /// Something the user starts or stops outdates a random pick that still loads.
+    fn note_play(&self, req: &DaemonRequest) {
+        if matches!(
+            req,
+            DaemonRequest::PlayQueueIndex(_)
+                | DaemonRequest::ClearQueue
+                | DaemonRequest::EnqueueSongs {
+                    mode: EnqueueMode::Replace { .. } | EnqueueMode::PlayPicked(_),
+                    ..
+                }
+        ) {
+            self.core.next_play();
+        }
+    }
+
+    async fn save_server(
+        &self,
+        base_url: &str,
+        username: &str,
+        password: &crate::secret::Secret,
+    ) -> Result<DaemonResponse, IpcError> {
+        let saved = self
+            .core
+            .update_server_config(base_url, username, password)
+            .await?;
+        Ok(DaemonResponse::ServerConfigSaved(saved))
+    }
+
+    async fn test_connection(
+        &self,
+        base_url: &str,
+        username: &str,
+        password: &crate::secret::Secret,
+    ) -> DaemonResponse {
+        let (ok, message) = self
+            .core
+            .test_server_connection(base_url, username, password)
+            .await;
+        DaemonResponse::ConnectionTestResult { ok, message }
+    }
+
     async fn replace_queue(
         &self,
         songs: Vec<crate::subsonic::models::Child>,
         play_from: Option<usize>,
     ) -> Result<(), IpcError> {
         self.core
-            .replace_queue_and_play(songs, play_from, crate::daemon::core::PlayMode::Buffered)
+            .replace_queue_and_play(songs, play_from, PlayMode::Buffered)
             .await
-            .map_err(err)
+            .map_err(IpcError::from)
     }
 
     async fn handle_remove_from_queue(&self, pos: usize) -> Result<DaemonResponse, IpcError> {
@@ -317,10 +301,7 @@ impl InProcessClient {
             }
         }
         if was_playing && !must_stop {
-            self.core
-                .play_queue_position(pos, crate::daemon::core::PlayMode::Direct)
-                .await
-                .map_err(err)?;
+            self.core.play_queue_position(pos, PlayMode::Direct).await?;
         } else if must_stop {
             self.core.broadcast_now_playing().await;
             self.core.broadcast_queue_changed().await;
@@ -370,7 +351,12 @@ impl InProcessClient {
     }
 }
 
-const fn refresh_response(stored: bool) -> DaemonResponse {
+/// The reply to a request that cannot fail and has no result.
+const fn ack((): ()) -> DaemonResponse {
+    DaemonResponse::Ok
+}
+
+const fn refreshed(stored: bool) -> DaemonResponse {
     if stored {
         DaemonResponse::Ok
     } else {
@@ -380,13 +366,19 @@ const fn refresh_response(stored: bool) -> DaemonResponse {
 
 // Collapse the common "run a fallible core call, reply Ok" dispatch arm. The
 // success value is discarded (these requests reply with a plain Ok).
-fn ok_response<T>(r: Result<T, crate::error::Error>) -> Result<DaemonResponse, IpcError> {
-    r.map_err(err)?;
+fn done<T>(r: Result<T, crate::error::Error>) -> Result<DaemonResponse, IpcError> {
+    r?;
     Ok(DaemonResponse::Ok)
 }
 
-// Used as a map_err fn-item; map_err passes the owned error by value.
-#[allow(clippy::needless_pass_by_value)]
-fn err(e: crate::error::Error) -> IpcError {
-    IpcError::Daemon(e.to_string())
+fn playlist_reply(
+    songs: Result<Vec<crate::subsonic::models::Child>, crate::error::Error>,
+) -> Result<DaemonResponse, IpcError> {
+    Ok(DaemonResponse::PlaylistSongs(songs?))
+}
+
+impl From<crate::error::Error> for IpcError {
+    fn from(e: crate::error::Error) -> Self {
+        Self::Daemon(e.to_string())
+    }
 }

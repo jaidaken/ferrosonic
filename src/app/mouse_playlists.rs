@@ -1,103 +1,44 @@
 use crate::error::Error;
 
-use super::{App, AppState, DaemonRequest, EnqueueMode, LayoutAreas};
+use super::input_playlists::{open_step, play_pane_step, Step};
+use super::input_songs::Ask;
+use super::mouse::{pane_row, Click};
+use super::{App, AppState};
 
 impl App {
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
-    pub(super) async fn handle_playlists_click(
-        &mut self,
-        x: u16,
-        y: u16,
-        layout: &LayoutAreas,
-    ) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
-        let left = layout.content_left.unwrap_or(layout.content);
-        let right = layout.content_right.unwrap_or(layout.content);
-
-        if x >= left.x && x < left.x + left.width && y >= left.y && y < left.y + left.height {
-            let row_in_viewport = y.saturating_sub(left.y + 1) as usize;
-            let item_index = state.client.playlists.playlist_scroll_offset + row_in_viewport;
-
-            if item_index < state.daemon.library.playlists.len() {
-                let was_selected = state.client.playlists.selected_playlist == Some(item_index);
-                state.client.playlists.focus = 0;
-                state.client.playlists.selected_playlist = Some(item_index);
-
-                let is_second_click = was_selected
-                    && self.last_click.is_some_and(|(lx, ly, t)| {
-                        lx == x && ly == y && t.elapsed().as_millis() < 500
-                    });
-
-                if is_second_click {
-                    let playlist = state.daemon.library.playlists[item_index].clone();
-                    let playlist_id = playlist.id.clone();
-                    let playlist_name = playlist.name.clone();
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-
-                    let songs = self.load_playlist(&playlist_id).await;
-                    let ds = self.daemon_state.read().await;
-                    let mut cs = self.client_state.write().await;
-                    let state = AppState {
-                        daemon: &ds,
-                        client: &mut cs,
-                    };
-                    let count = songs.len();
-                    state.client.playlists.songs = songs;
-                    state.client.playlists.selected_song = if count > 0 { Some(0) } else { None };
-                    state.client.playlists.focus = 1;
-                    state
-                        .client
-                        .notify(format!("Loaded playlist: {playlist_name} ({count} songs)"));
-                    self.last_click = Some((x, y, std::time::Instant::now()));
-                    return Ok(());
-                }
-            }
-        } else if x >= right.x
-            && x < right.x + right.width
-            && y >= right.y
-            && y < right.y + right.height
-        {
-            let row_in_viewport = y.saturating_sub(right.y + 1) as usize;
-            let item_index = state.client.playlists.song_scroll_offset + row_in_viewport;
-
-            if item_index < state.client.playlists.songs.len() {
-                let was_selected = state.client.playlists.selected_song == Some(item_index);
-                state.client.playlists.focus = 1;
-                state.client.playlists.selected_song = Some(item_index);
-
-                let is_second_click = was_selected
-                    && self.last_click.is_some_and(|(lx, ly, t)| {
-                        lx == x && ly == y && t.elapsed().as_millis() < 500
-                    });
-
-                if is_second_click {
-                    let songs = state.client.playlists.songs.clone();
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    self.last_click = Some((x, y, std::time::Instant::now()));
-                    return self
-                        .client
-                        .request(DaemonRequest::EnqueueSongs {
-                            songs,
-                            mode: EnqueueMode::PlayPicked(item_index),
-                        })
-                        .await
-                        .map(|_| ())
-                        .map_err(Error::from);
-                }
-            }
-        }
-
-        self.last_click = Some((x, y, std::time::Instant::now()));
+    pub(super) async fn handle_playlists_click(&self, click: Click) -> Result<(), Error> {
+        let step = self.with_state(|s| click_step(s, click)).await;
+        self.run_playlists_step(step).await;
         Ok(())
     }
+}
+
+fn click_step(state: &mut AppState<'_>, click: Click) -> Step {
+    let layout = &state.client.layout;
+    let left = layout.content_left.unwrap_or(layout.content);
+    let right = layout.content_right.unwrap_or(layout.content);
+    let p = &mut state.client.playlists;
+
+    if let Some(row) = pane_row(left, click.x, click.y) {
+        let row = p.playlist_scroll_offset + row;
+        if row < state.daemon.library.playlists.len() {
+            let again = p.selected_playlist == Some(row) && click.is_double();
+            p.focus = 0;
+            p.selected_playlist = Some(row);
+            if again {
+                return open_step(state);
+            }
+        }
+    } else if let Some(row) = pane_row(right, click.x, click.y) {
+        let row = p.song_scroll_offset + row;
+        if row < p.songs.len() {
+            let again = p.selected_song == Some(row) && click.is_double();
+            p.focus = 1;
+            p.selected_song = Some(row);
+            if again {
+                return play_pane_step(state, row);
+            }
+        }
+    }
+    Step::Ask(Ask::Nothing)
 }

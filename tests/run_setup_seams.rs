@@ -128,7 +128,7 @@ async fn start_mpv_with_no_core_in_remote_mode_is_silent() {
 #[serial]
 async fn load_initial_data_sets_starred_option() {
     use ferrosonic::app::models::SongOption;
-    let mut fx = build_app().await;
+    let fx = build_app().await;
     fx.app.load_initial_data().await;
     let cs = fx.app.client_state.read().await;
     assert_eq!(cs.songs.selected_option, Some(SongOption::Starred));

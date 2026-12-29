@@ -1,269 +1,188 @@
 use crossterm::event::{self, KeyCode};
 
 use crate::error::Error;
+use crate::ipc::DaemonResponse;
 
+use super::input_songs::Ask;
 use super::keys::Action;
 use super::paging;
 use super::{App, AppState, DaemonRequest, Page};
 
+/// What a queue key leaves to do once the state locks are free.
+enum Step {
+    Ask(Ask),
+    Save {
+        name: String,
+        song_ids: Vec<String>,
+    },
+    /// Clear the played songs. Holds the playing and the selected row, to keep
+    /// the selection on the same song.
+    ClearHistory(Option<(usize, usize)>),
+}
+
+const DONE: Step = Step::Ask(Ask::Nothing);
+
+const fn now(req: DaemonRequest) -> Step {
+    Step::Ask(Ask::Now(req))
+}
+
 impl App {
-    // Cohesive single match/render; splitting would fragment one logical unit.
-    #[allow(clippy::too_many_lines)]
-    // significant_drop_tightening: tokio guard held to scope; not tightened (early-drop is borrow-blocked, spans a trailing await, or saves nothing before return).
-    #[allow(clippy::significant_drop_tightening)]
     pub(super) async fn handle_queue_key(&self, key: event::KeyEvent) -> Result<(), Error> {
-        let ds = self.daemon_state.read().await;
-        let mut cs = self.client_state.write().await;
-        let state = AppState {
-            daemon: &ds,
-            client: &mut cs,
-        };
-
-        // Save-as-playlist name box owns all keys while open.
-        if state.client.queue_state.naming_playlist {
-            match key.code {
-                KeyCode::Esc => {
-                    state.client.queue_state.naming_playlist = false;
-                    state.client.queue_state.playlist_name.clear();
-                }
-                KeyCode::Backspace => {
-                    state.client.queue_state.playlist_name.pop();
-                }
-                KeyCode::Char(c) => {
-                    state.client.queue_state.playlist_name.push(c);
-                }
-                KeyCode::Enter => {
-                    let name = state.client.queue_state.playlist_name.trim().to_string();
-                    if name.is_empty() {
-                        state.client.notify("Playlist name cannot be empty");
-                        return Ok(());
-                    }
-                    // Stations are not library songs; createPlaylist rejects a radio: id.
-                    let song_ids: Vec<String> = state
-                        .daemon
-                        .queue
-                        .iter()
-                        .filter(|s| !s.is_radio())
-                        .map(|s| s.id.clone())
-                        .collect();
-                    state.client.queue_state.naming_playlist = false;
-                    state.client.queue_state.playlist_name.clear();
-                    if song_ids.is_empty() {
-                        let msg = if state.daemon.queue.is_empty() {
-                            "Queue is empty"
-                        } else {
-                            "Queue holds only radio stations"
-                        };
-                        state.client.notify(msg);
-                        return Ok(());
-                    }
-                    let count = song_ids.len();
-                    let _ = state;
-                    drop(cs);
-                    drop(ds);
-                    let saved = self
-                        .client
-                        .request(DaemonRequest::CreatePlaylist {
-                            name: name.clone(),
-                            song_ids,
-                        })
-                        .await
-                        .is_ok();
-                    let mut cs = self.client_state.write().await;
-                    if saved {
-                        cs.notify(format!("Saved playlist: {name} ({count} songs)"));
-                    } else {
-                        cs.notify_error(format!("Failed to save playlist: {name}"));
-                    }
-                    return Ok(());
-                }
-                _ => {}
+        match self.with_state(|s| queue_step(s, &key)).await {
+            Step::Ask(ask) => self.run_ask(ask).await,
+            Step::Save { name, song_ids } => {
+                self.detach(|app| async move { app.save_queue(name, song_ids).await })
+                    .await;
             }
-            return Ok(());
+            Step::ClearHistory(rows) => return self.clear_history(rows).await,
         }
-
-        let act = state.client.keymap.page_action(Page::Queue, &key);
-        if let Some(jump) = act.and_then(Action::jump) {
-            let height = paging::pane_rows(state.client.layout.content);
-            state.client.queue_state.selected = paging::jump_index(
-                state.client.queue_state.selected,
-                state.daemon.queue.len(),
-                height,
-                jump,
-            );
-            return Ok(());
-        }
-
-        match act {
-            Some(Action::Up) => {
-                if let Some(sel) = state.client.queue_state.selected {
-                    if sel > 0 {
-                        state.client.queue_state.selected = Some(sel - 1);
-                    }
-                } else if !state.daemon.queue.is_empty() {
-                    state.client.queue_state.selected = Some(0);
-                }
-            }
-            Some(Action::Down) => {
-                let max = state.daemon.queue.len().saturating_sub(1);
-                if let Some(sel) = state.client.queue_state.selected {
-                    if sel < max {
-                        state.client.queue_state.selected = Some(sel + 1);
-                    }
-                } else if !state.daemon.queue.is_empty() {
-                    state.client.queue_state.selected = Some(0);
-                }
-            }
-            Some(Action::Activate) => {
-                if let Some(idx) = state.client.queue_state.selected {
-                    if idx < state.daemon.queue.len() {
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        return self
-                            .client
-                            .request(DaemonRequest::PlayQueueIndex(idx))
-                            .await
-                            .map(|_| ())
-                            .map_err(Error::from);
-                    }
-                }
-            }
-            Some(Action::Remove) => {
-                if let Some(idx) = state.client.queue_state.selected {
-                    if idx < state.daemon.queue.len() {
-                        let removed_title = state
-                            .daemon
-                            .queue
-                            .get(idx)
-                            .map_or_else(String::new, |s| s.title.clone());
-                        let queue_len = state.daemon.queue.len();
-                        if queue_len <= 1 {
-                            state.client.queue_state.selected = None;
-                        } else if idx >= queue_len - 1 {
-                            state.client.queue_state.selected = Some(queue_len - 2);
-                        }
-                        state.client.notify(format!("Removed: {removed_title}"));
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        self.send(DaemonRequest::RemoveFromQueue(idx)).await;
-                        return Ok(());
-                    }
-                }
-            }
-            Some(Action::MoveDown) => {
-                if let Some(idx) = state.client.queue_state.selected {
-                    if idx + 1 < state.daemon.queue.len() {
-                        state.client.queue_state.selected = Some(idx + 1);
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        self.send(DaemonRequest::MoveQueueItem {
-                            from: idx,
-                            to: idx + 1,
-                        })
-                        .await;
-                        return Ok(());
-                    }
-                }
-            }
-            Some(Action::MoveUp) => {
-                if let Some(idx) = state.client.queue_state.selected {
-                    if idx > 0 {
-                        state.client.queue_state.selected = Some(idx - 1);
-                        let _ = state;
-                        drop(cs);
-                        drop(ds);
-                        self.send(DaemonRequest::MoveQueueItem {
-                            from: idx,
-                            to: idx - 1,
-                        })
-                        .await;
-                        return Ok(());
-                    }
-                }
-            }
-            Some(Action::Shuffle) => {
-                state.client.notify("Queue shuffled");
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                self.send(DaemonRequest::ShuffleQueue).await;
-                return Ok(());
-            }
-            Some(Action::SavePlaylist) => {
-                if state.daemon.queue.is_empty() {
-                    state.client.notify("Queue is empty");
-                } else {
-                    state.client.queue_state.naming_playlist = true;
-                    state.client.queue_state.playlist_name.clear();
-                }
-            }
-            Some(Action::ClearHistory) => {
-                let pos = state.daemon.queue_position;
-                let sel_before = state.client.queue_state.selected;
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                if let Ok(crate::ipc::DaemonResponse::HistoryCleared(removed)) =
-                    self.client.request(DaemonRequest::ClearQueueHistory).await
-                {
-                    let ds = self.daemon_state.read().await;
-                    let mut cs = self.client_state.write().await;
-                    let state = AppState {
-                        daemon: &ds,
-                        client: &mut cs,
-                    };
-                    if removed == 0 {
-                        state.client.notify("No history to clear");
-                    } else {
-                        state
-                            .client
-                            .notify(format!("Cleared {removed} played songs"));
-                        // Re-anchor client selection to the same song post-trim.
-                        if let (Some(p), Some(sel)) = (pos, sel_before) {
-                            state.client.queue_state.selected = Some(sel.saturating_sub(p));
-                        }
-                    }
-                }
-                return Ok(());
-            }
-            Some(Action::StarSelected) => {
-                // A station has no server-side star; the request would be rejected and the row would flicker.
-                let song_id = state
-                    .client
-                    .queue_state
-                    .selected
-                    .and_then(|idx| state.daemon.queue.get(idx))
-                    .filter(|s| !s.is_radio())
-                    .map(|s| s.id.clone());
-                let _ = state;
-                drop(cs);
-                drop(ds);
-                if let Some(id) = song_id {
-                    self.send(DaemonRequest::ToggleStarSong(id)).await;
-                }
-                return Ok(());
-            }
-            Some(Action::AddToPlaylist) => {
-                let idx = state.client.queue_state.selected;
-                // A station is not a library song; updatePlaylist would reject the radio: id.
-                let song = idx
-                    .and_then(|i| state.daemon.queue.get(i))
-                    .filter(|s| !s.is_radio())
-                    .cloned();
-                if let Some(song) = song {
-                    if state.daemon.library.playlists.is_empty() {
-                        state.client.notify("No playlists to add to");
-                    } else {
-                        state.client.open_playlist_picker(song);
-                    }
-                }
-            }
-            _ => {}
-        }
-
         Ok(())
     }
+
+    async fn save_queue(&self, name: String, song_ids: Vec<String>) {
+        let count = song_ids.len();
+        let req = DaemonRequest::CreatePlaylist {
+            name: name.clone(),
+            song_ids,
+        };
+        let saved = self.client.request(req).await;
+        let mut cs = self.client_state.write().await;
+        match saved {
+            Ok(_) => cs.notify(format!("Saved playlist: {name} ({count} songs)")),
+            Err(_) => cs.notify_error(format!("Failed to save playlist: {name}")),
+        }
+    }
+
+    async fn clear_history(&self, rows: Option<(usize, usize)>) -> Result<(), Error> {
+        let reply = self
+            .client
+            .request(DaemonRequest::ClearQueueHistory)
+            .await?;
+        let DaemonResponse::HistoryCleared(removed) = reply else {
+            return Ok(());
+        };
+        self.with_client(|client| {
+            if removed == 0 {
+                client.notify("No history to clear");
+                return;
+            }
+            client.notify(format!("Cleared {removed} played songs"));
+            if let Some((playing, selected)) = rows {
+                client.queue_state.selected = Some(selected.saturating_sub(playing));
+            }
+        })
+        .await;
+        Ok(())
+    }
+}
+
+/// Play queue row `at`.
+pub(super) const fn play_row(state: &mut AppState<'_>, at: usize) -> DaemonRequest {
+    state.client.next_play();
+    DaemonRequest::PlayQueueIndex(at)
+}
+
+/// A key in the save-as-playlist name box, which owns all keys while open.
+fn name_step(state: &mut AppState<'_>, code: KeyCode) -> Step {
+    let q = &mut state.client.queue_state;
+    match code {
+        KeyCode::Esc => {
+            q.naming_playlist = false;
+            q.playlist_name.clear();
+        }
+        KeyCode::Backspace => {
+            q.playlist_name.pop();
+        }
+        KeyCode::Char(c) => q.playlist_name.push(c),
+        KeyCode::Enter => {
+            let name = q.playlist_name.trim().to_string();
+            if name.is_empty() {
+                state.client.notify("Playlist name cannot be empty");
+                return DONE;
+            }
+            q.naming_playlist = false;
+            q.playlist_name.clear();
+            // Stations are not library songs; createPlaylist rejects a radio: id.
+            let queue = &state.daemon.queue;
+            let songs = queue.iter().filter(|s| !s.is_radio());
+            let song_ids: Vec<String> = songs.map(|s| s.id.clone()).collect();
+            if song_ids.is_empty() {
+                state.client.notify(if queue.is_empty() {
+                    "Queue is empty"
+                } else {
+                    "Queue holds only radio stations"
+                });
+                return DONE;
+            }
+            return Step::Save { name, song_ids };
+        }
+        _ => {}
+    }
+    DONE
+}
+
+fn queue_step(state: &mut AppState<'_>, key: &event::KeyEvent) -> Step {
+    if state.client.queue_state.naming_playlist {
+        return name_step(state, key.code);
+    }
+    let Some(act) = state.client.keymap.page_action(Page::Queue, key) else {
+        return DONE;
+    };
+    let queue = &state.daemon.queue;
+    let len = queue.len();
+    let height = paging::pane_rows(state.client.layout.content);
+    let q = &mut state.client.queue_state;
+    if let Some(jump) = act.jump() {
+        q.selected = paging::jump_index(q.selected, len, height, jump);
+        return DONE;
+    }
+    match act {
+        Action::Up | Action::Down => {
+            q.selected = paging::step_index(q.selected, len, act == Action::Down);
+        }
+        Action::Activate | Action::Remove | Action::MoveDown | Action::MoveUp => {
+            let at = q.selected.filter(|&at| at < len);
+            return at.map_or(DONE, |at| row_step(state, act, at));
+        }
+        Action::Shuffle => {
+            state.client.notify("Queue shuffled");
+            return now(DaemonRequest::ShuffleQueue);
+        }
+        Action::SavePlaylist if queue.is_empty() => state.client.notify("Queue is empty"),
+        Action::SavePlaylist => {
+            q.naming_playlist = true;
+            q.playlist_name.clear();
+        }
+        Action::ClearHistory => {
+            return Step::ClearHistory(state.daemon.queue_position.zip(q.selected));
+        }
+        Action::StarSelected => {
+            return Step::Ask(state.star_request().map_or(Ask::Nothing, Ask::Slow));
+        }
+        Action::AddToPlaylist => state.offer_playlists(),
+        _ => {}
+    }
+    DONE
+}
+
+/// Act on the selected queue row `at`.
+fn row_step(state: &mut AppState<'_>, act: Action, at: usize) -> Step {
+    let len = state.daemon.queue.len();
+    let q = &mut state.client.queue_state;
+    let to = match act {
+        Action::Activate => return now(play_row(state, at)),
+        Action::Remove => {
+            if at + 1 == len {
+                q.selected = at.checked_sub(1);
+            }
+            let title = &state.daemon.queue[at].title;
+            state.client.notify(format!("Removed: {title}"));
+            return now(DaemonRequest::RemoveFromQueue(at));
+        }
+        Action::MoveDown => Some(at + 1).filter(|&to| to < len),
+        _ => at.checked_sub(1),
+    };
+    let Some(to) = to else { return DONE };
+    q.selected = Some(to);
+    now(DaemonRequest::MoveQueueItem { from: at, to })
 }

@@ -6,14 +6,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use common::TestDaemon;
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use ferrosonic::app::state::Page;
-use ferrosonic::app::App;
-use ferrosonic::config::Config;
 use ferrosonic::io_util::atomic_write_bytes;
-use ferrosonic::ipc::client::DaemonClient;
 use ferrosonic::ipc::frame::{read_frame, write_frame, Frame};
-use ferrosonic::ipc::protocol::{DaemonEvent, DaemonRequest, DaemonResponse, IpcError};
+use ferrosonic::ipc::protocol::DaemonRequest;
 use ferrosonic::ipc::server::serve;
 use ferrosonic::secret::Secret;
 use ferrosonic::secret_store::{install_test_store, KeyStore, KeyStoreResult};
@@ -101,39 +96,5 @@ async fn a_failed_save_puts_the_password_file_back() -> R {
     }
     assert_eq!(std::fs::read(&existing)?, b"old\nnote\n");
     assert!(!absent.exists());
-    Ok(())
-}
-
-/// Never answers.
-struct SilentClient(tokio::sync::broadcast::Sender<DaemonEvent>);
-
-#[async_trait::async_trait]
-impl DaemonClient for SilentClient {
-    async fn request(&self, _: DaemonRequest) -> Result<DaemonResponse, IpcError> {
-        std::future::pending().await
-    }
-    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<DaemonEvent> {
-        self.0.subscribe()
-    }
-}
-
-#[tokio::test]
-#[serial]
-async fn a_slow_server_save_gives_the_keys_back() -> R {
-    let _dir = common::tempdir();
-    let client = SilentClient(tokio::sync::broadcast::channel(4).0);
-    let mut app = App::with_remote_client(Arc::new(client), Config::new());
-    {
-        let mut cs = app.client_state.write().await;
-        cs.page = Page::Server;
-        cs.server_state.base_url = "http://127.0.0.1:9".into();
-        cs.server_state.username = "u".into();
-        cs.server_state.password = "p".into();
-        cs.server_state.selected_field = 4;
-    }
-    let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    tokio::time::timeout(Duration::from_secs(8), app.handle_event(enter)).await??;
-    let cs = app.client_state.read().await;
-    assert_eq!(cs.server_state.status.as_deref(), Some("Saving..."));
     Ok(())
 }

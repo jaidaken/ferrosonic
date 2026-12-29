@@ -58,6 +58,27 @@ pub fn jump_index(sel: Option<usize>, len: usize, height: usize, jump: Jump) -> 
     })
 }
 
+/// The row above or below `sel` in a list of `len` rows, clamped at both ends.
+/// Without a selection it is the first row.
+///
+/// ```
+/// use ferrosonic::app::paging::step_index;
+/// assert_eq!(step_index(Some(1), 3, true), Some(2));
+/// assert_eq!(step_index(Some(2), 3, true), Some(2));
+/// assert_eq!(step_index(Some(0), 3, false), Some(0));
+/// assert_eq!(step_index(None, 3, false), Some(0));
+/// assert_eq!(step_index(None, 0, true), None);
+/// ```
+#[must_use]
+pub const fn step_index(sel: Option<usize>, len: usize, down: bool) -> Option<usize> {
+    match sel {
+        None if len > 0 => Some(0),
+        Some(i) if down && i + 1 < len => Some(i + 1),
+        Some(i) if !down && i > 0 => Some(i - 1),
+        _ => sel,
+    }
+}
+
 /// Nearest row to `target` that passes `selectable`, looking in the jump direction first, then back.
 ///
 /// ```
