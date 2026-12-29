@@ -2,11 +2,13 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-29
+
 ### Added
 
 - **Your cava config now applies.** The visualizer reads
   `~/.config/cava/config`, so framerate, input, smoothing, equalizer, colors
-  and cava themes carry over (#40). Only the options you change in Settings
+  and cava themes carry over. Thanks to @Ghoelian (#40). Only the options you change in Settings
   override it; they are saved in `config.toml`, and your cava config is never
   written. If cava refuses the file, ferrosonic says why and runs cava
   without it.
