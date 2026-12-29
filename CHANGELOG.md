@@ -68,6 +68,9 @@
   for you to unlock it. If the save fails, the `PasswordFile` gets its old
   content back.
 
+- **Security: `zbus` 6.10 fixes RUSTSEC-2026-0724.** One malformed D-Bus message
+  could cut media keys, notifications and the keychain off.
+
 - **A cava that stops later clears its pane** instead of leaving frozen bars.
 
 ### Changed

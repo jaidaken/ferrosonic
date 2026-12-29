@@ -44,7 +44,7 @@ thiserror = "2"
 anyhow = "1"
 
 # D-Bus / MPRIS. zbus runs on tokio: no async-io executor threads.
-zbus = { version = "6", default-features = false, features = ["tokio"] }
+zbus = { version = "6.9", default-features = false, features = ["tokio"] }
 mpris-server = "0.11"
 
 # Unix utilities
